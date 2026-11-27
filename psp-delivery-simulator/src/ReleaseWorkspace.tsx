@@ -4,6 +4,7 @@ import { capacityBuckets } from './mockData';
 import { buildReleaseChartDataset } from './services/releaseChartData';
 import { buildDeliveryImpactChart } from './services/deliveryImpactChart';
 import type { DeliveryImpactEntry } from './models/DeliveryImpactEntry';
+import type { ImpactRegister } from './models/DeliveryImpactAudit';
 import { DeliveryImpactPanel } from './components/DeliveryImpactPanel';
 import type { ReleaseInputs } from './models/ReleaseRecord';
 import type { WorkspaceSession } from './services/ReleaseWorkspaceOperations';
@@ -43,9 +44,15 @@ export interface ReleaseWorkspaceProps {
   onDirtyChange: (dirty: boolean) => void;
   onRecordSprint: (pointsText: string, seDaysText: string, qaDaysText: string) => void | Promise<void>;
   onSaveActualChanges: (results: readonly SprintResult[]) => void | Promise<void>;
+  /** Supabase-controlled impact register; omit these props for local preview mode. */
+  impactCloudMode?: boolean;
+  impactRegister?: ImpactRegister | null;
+  impactPending?: boolean;
+  impactError?: string | null;
+  onImpactCommit?: (before: ImpactRegister, after: ImpactRegister) => Promise<ImpactRegister>;
 }
 
-export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBaseline, onDirtyChange, onRecordSprint, onSaveActualChanges }: ReleaseWorkspaceProps) {
+export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBaseline, onDirtyChange, onRecordSprint, onSaveActualChanges, impactCloudMode, impactRegister, impactPending, impactError, onImpactCommit }: ReleaseWorkspaceProps) {
   const initial = session.committed;
   const savedResults = getSprintResults(session.saved);
   const savedActuals = session.saved.completedSprintPoints;
@@ -374,12 +381,14 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
         </div>
         
       </section>
-      <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} onEntriesChange={setImpactEntries} />
+      <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} onEntriesChange={setImpactEntries}
+        cloudMode={impactCloudMode} remoteRegister={impactRegister} remotePending={impactPending}
+        remoteError={impactError} onCommit={onImpactCommit} />
       <section className="panel chart-panel psp-chart-pane" style={{gridColumn:'1 / -1'}}><SectionHeading eyebrow={established ? '01 / Established BL vs reality' : '01 / Draft BL vs reality'} title="Release burn-up" description="All three BL lines begin at Start. After establishment the BL lines are fixed; actual delivery remains separate." />
         {impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery) && <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',margin:'10px 0',fontSize:12}}>
           <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showAllSimulated} onChange={e => setShowAllSimulated(e.target.checked)}/> Show simulated optimistic and pessimistic</label>
           {impactChart.error ? <span role="alert" style={{color:'#b42318'}}>Simulation not applied: {impactChart.error}</span> :
-            <span role="status">Simulated realistic completion: {formatFinish(impactChart.completionSprints?.realistic ?? null)} · Session preview (not saved)</span>}
+            <span role="status">Simulated realistic completion: {formatFinish(impactChart.completionSprints?.realistic ?? null)} · {impactCloudMode ? 'Supabase-backed outlook' : 'Session preview (not saved)'}</span>}
         </div>}
         <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><LineChart data={impactChart.chartData} margin={{top:16,right:16,bottom:12,left:0}}>
           <CartesianGrid stroke="#e8edf4" strokeDasharray="3 5" vertical={false}/>
@@ -397,7 +406,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
           {impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery) && !impactChart.error && showAllSimulated && <Line name="Sim Pessimistic" type="linear" dataKey="simulatedPessimistic" stroke="#b45309" strokeWidth={2} strokeDasharray="5 5" dot={false} connectNulls={false} isAnimationActive={false}/>}
           <Line name="Actual delivered" type="linear" dataKey="actual" stroke="#15213b" strokeWidth={3.5} dot={{r:3.5,fill:'#15213b',strokeWidth:1}} connectNulls={false} isAnimationActive={false}/>
         </LineChart></ResponsiveContainer></div>
-        <div className="chart-note"><span className="info-circle">i</span> The three BL forecasts come from historical productivity and future per-sprint SE/QA capacity. Established BL lines never change with actuals. Dashed simulated lines apply session-only delivery-impact assumptions from the last completed sprint.</div>
+        <div className="chart-note"><span className="info-circle">i</span> The three BL forecasts come from historical productivity and future per-sprint SE/QA capacity. Established BL lines never change with actuals. Dashed simulated lines use included delivery-impact assumptions from the last completed sprint. Cloud mode saves confirmed changes to Supabase.</div>
       </section>
       </div>
       </section>

@@ -28,12 +28,20 @@ const impactLabel = (entry: DeliveryImpactEntry) => entry.mechanism === 'through
   ? `${entry.deliveryAffectedPercent}% delivery affected` : `${entry.blockedStoryPoints} SP blocked`;
 const stamp = (value: string) => new Date(value).toLocaleString();
 
-/** Step 4.3: presentation only. The register and append-only audit remain session-only until Step 5. */
-export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
+/** Local preview by default; cloud mode uses a server-confirmed, controlled register. */
+const EMPTY_REGISTER = emptyImpactRegister();
+export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMode = false,
+  remoteRegister = null, onCommit, remotePending = false, remoteError = null }: {
   scopeStoryPoints: number;
   onEntriesChange?: (entries: DeliveryImpactEntry[]) => void;
+  cloudMode?: boolean;
+  remoteRegister?: ImpactRegister | null;
+  onCommit?: (before: ImpactRegister, after: ImpactRegister) => Promise<ImpactRegister>;
+  remotePending?: boolean;
+  remoteError?: string | null;
 }) {
-  const [register, setRegister] = useState<ImpactRegister>(emptyImpactRegister);
+  const [localRegister, setLocalRegister] = useState<ImpactRegister>(emptyImpactRegister);
+  const register = cloudMode ? (remoteRegister ?? EMPTY_REGISTER) : localRegister;
   const entries = register.entries as DeliveryImpactEntry[];
   useEffect(() => { onEntriesChange?.(entries); }, [entries, onEntriesChange]);
 
@@ -46,7 +54,10 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
   const [historyId, setHistoryId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const actor = 'Local user (unverified)';
+  const [busy, setBusy] = useState(false);
+  const locked = busy || (cloudMode && (remoteRegister === null || remotePending));
+  // The server replaces this local placeholder with the verified auth.uid and timestamp.
+  const actor = cloudMode ? 'Pending server identity' : 'Local user (unverified)';
 
   const resetForm = () => {
     setFormMode('closed'); setEditingId(null); setForm(emptyDraft());
@@ -55,14 +66,26 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
   const update = <K extends keyof ImpactEntryDraft>(key: K, value: ImpactEntryDraft[K]) => {
     setForm(current => ({ ...current, [key]: value })); setError(null);
   };
-  const change = (callback: (old: ImpactRegister, at: string, auditId: string) => ImpactRegister) => {
+  const change = async (callback: (old: ImpactRegister, at: string, auditId: string) => ImpactRegister): Promise<boolean> => {
+    if (locked) return false;
+    setBusy(true);
     try {
       const next = callback(register, new Date().toISOString(), crypto.randomUUID());
-      setRegister(next); setError(null); return true;
+      if (next !== register) {
+        if (cloudMode) {
+          if (!onCommit) throw new Error('Cloud save is not configured.');
+          // Do NOT mutate local UI/audit on failure. The parent receives server-confirmed state.
+          await onCommit(register, next);
+        } else {
+          setLocalRegister(next);
+        }
+      }
+      setError(null);
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Delivery impact update failed.');
       return false;
-    }
+    } finally { setBusy(false); }
   };
   const add = () => {
     setForm(emptyDraft()); setEditingId(null); setEditingActive(true);
@@ -74,11 +97,10 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
     setHistoryId(null); setError(null); setExpanded(true);
   };
   const save = () => {
-    const saved = change((old, at, auditId) => formMode === 'edit' && editingId
+    void change((old, at, auditId) => formMode === 'edit' && editingId
       ? updateImpact(old, editingId, form, scopeStoryPoints,
         { isActive: editingActive, isAffectingDelivery: editingAffecting }, actor, at, auditId)
-      : createImpact(old, form, scopeStoryPoints, crypto.randomUUID(), actor, at, auditId));
-    if (saved) resetForm();
+      : createImpact(old, form, scopeStoryPoints, crypto.randomUUID(), actor, at, auditId)).then(saved => { if (saved) resetForm(); });
   };
   const showHistory = (id: string) => {
     setHistoryId(current => current === id ? null : id);
@@ -91,7 +113,7 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
   const selectedHistory = entries.find(e => e.id === historyId);
   const history = historyId ? historyForImpact(register, historyId) : [];
 
-  return <section className="panel psp-delivery-impact-panel" aria-label="Delivery Impact"
+  return <section className="panel psp-delivery-impact-panel" aria-label="Delivery Impact" aria-busy={locked}
     style={{ minWidth: 0, marginBottom: 20, padding: 16 }}>
     <div style={{ display:'flex', flexWrap:'wrap', gap:10, alignItems:'flex-start', justifyContent:'space-between' }}>
       <div style={{ minWidth: 0, flex:'1 1 160px' }}>
@@ -101,12 +123,17 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
         </p>
       </div>
       <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
-        <button type="button" onClick={add} style={{ ...buttonStyle, background:'#2563eb', color:'#fff', borderColor:'#2563eb' }}>+ Add impact</button>
+        <button type="button" onClick={add} disabled={locked} style={{ ...buttonStyle, background:'#2563eb', color:'#fff', borderColor:'#2563eb' }}>+ Add impact</button>
         <button type="button" aria-expanded={expanded} aria-label={expanded ? 'Collapse Delivery Impact' : 'Expand Delivery Impact'}
           onClick={() => setExpanded(current => !current)} style={buttonStyle}>{expanded ? 'Collapse' : 'Expand'}</button>
       </div>
     </div>
 
+    {cloudMode && remoteRegister === null && <p role="status" style={{...mutedStyle, marginTop:12}}>
+      Save this release first to manage cloud delivery impacts. Cloud records cannot be edited until they load.
+    </p>}
+    {remoteError && <p role="alert" style={{fontSize:12,color:'#b42318'}}>{remoteError}</p>}
+    {cloudMode && remoteRegister !== null && <p style={{...mutedStyle, marginTop:5}}>Saved to Supabase after each confirmed change.</p>}
     {expanded && <div style={{ marginTop:14 }}>
       <style>{`.psp-impact-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; } .psp-impact-row { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:10px; } .psp-impact-actions { display:flex; gap:6px; flex-wrap:wrap; } .psp-impact-audit-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:8px; }`}</style>
       {formMode !== 'closed' && <div aria-label={formMode === 'edit' ? 'Edit Delivery Impact' : 'Add Delivery Impact'}
@@ -150,7 +177,7 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
           </div>}
         </div>
         <p style={{ ...mutedStyle, margin:'10px 0' }}>Boundary 3 = end of S3; 3.5 = halfway through S4. Resolution status and impact period are independent.</p>
-        <button type="button" onClick={save} style={{ ...buttonStyle, background:'#2563eb',color:'#fff',borderColor:'#2563eb',fontSize:13 }}>
+        <button type="button" onClick={save} disabled={locked} style={{ ...buttonStyle, background:'#2563eb',color:'#fff',borderColor:'#2563eb',fontSize:13 }}>
           {formMode === 'edit' ? 'Save changes' : 'Add delivery impact'}
         </button>
       </div>}
@@ -168,24 +195,26 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
               </div>
               <p style={{ ...mutedStyle, marginTop:5 }}>{categoryLabel(entry.category)} · {impactLabel(entry)} · after S{entry.start} to S{entry.end}</p>
               <label style={{ display:'inline-flex',gap:6,alignItems:'center',marginTop:7,fontSize:12,color:'#334155',cursor:'pointer' }}>
-                <input type="checkbox" aria-label={`Include ${entry.title} in forecast`} checked={entry.isAffectingDelivery}
-                  onChange={e => { change((old,at,auditId) => setImpactFlags(old,entry.id,{isAffectingDelivery:e.target.checked},actor,at,auditId)); }}/>
+                <input type="checkbox" aria-label={`Include ${entry.title} in forecast`} disabled={locked} checked={entry.isAffectingDelivery}
+                  onChange={e => { void change((old,at,auditId) => setImpactFlags(old,entry.id,{isAffectingDelivery:e.target.checked},actor,at,auditId)); }}/>
                 Included in forecast
               </label>
               {entry.externalUrl && <div style={{ marginTop:4 }}><a href={entry.externalUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize:12 }}>Open external item</a></div>}
             </div>
             <div className="psp-impact-actions">
-              <button type="button" onClick={() => edit(entry)} style={buttonStyle}>Edit</button>
+              <button type="button" disabled={locked} onClick={() => edit(entry)} style={buttonStyle}>Edit</button>
               <button type="button" aria-expanded={historyId === entry.id} onClick={() => showHistory(entry.id)} style={buttonStyle}>History</button>
               <details style={{ position:'relative' }}>
                 <summary aria-label={`More actions for ${entry.title}`} style={{ ...buttonStyle, listStyle:'none',userSelect:'none' }}>More ▾</summary>
                 <div style={{ display:'grid', gap:5, padding:8, marginTop:5, border:'1px solid #cbd5e1', background:'#fff', borderRadius:7, position:'absolute', right:0, top:'100%', zIndex:5, minWidth:150, boxShadow:'0 6px 18px #0f172a15' }}>
-                  <button type="button" style={buttonStyle} onClick={() => change((old,at,auditId) => setImpactFlags(old,entry.id,{isActive:!entry.isActive},actor,at,auditId))}>
+                  <button type="button" style={buttonStyle} disabled={locked} onClick={() => { void change((old,at,auditId) => setImpactFlags(old,entry.id,{isActive:!entry.isActive},actor,at,auditId)); }}>
                     Mark {entry.isActive ? 'resolved' : 'unresolved'}
                   </button>
-                  <button type="button" aria-label={`Remove impact ${entry.title}`} style={{ ...buttonStyle,color:'#b42318' }} onClick={() => {
-                    if (window.confirm(`Archive "${entry.title}"? Its audit history will be retained.`) && change((old,at,auditId) => softDeleteImpact(old,entry.id,actor,at,auditId))) {
-                      if (editingId === entry.id) resetForm(); if (historyId === entry.id) setHistoryId(null);
+                  <button type="button" aria-label={`Remove impact ${entry.title}`} disabled={locked} style={{ ...buttonStyle,color:'#b42318' }} onClick={() => {
+                    if (window.confirm(`Archive "${entry.title}"? Its audit history will be retained.`)) {
+                      void change((old,at,auditId) => softDeleteImpact(old,entry.id,actor,at,auditId)).then(saved => {
+                        if (saved) { if (editingId === entry.id) resetForm(); if (historyId === entry.id) setHistoryId(null); }
+                      });
                     }
                   }}>Archive</button>
                 </div>
@@ -206,10 +235,10 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
             <div key={entry.id} className="psp-impact-row" style={{ padding:10,border:'1px solid #e2e8f0',borderRadius:8,alignItems:'center' }}>
               <div><strong style={{fontSize:13}}>{entry.title}</strong><p style={mutedStyle}>Archived · {categoryLabel(entry.category)}</p></div>
               <div className="psp-impact-actions">
-                <button type="button" aria-label={`Unarchive impact ${entry.title}`} style={buttonStyle}
-                  onClick={() => { if (change((old,at,auditId) => restoreImpact(old,entry.id,actor,at,auditId))) {
-                    if (historyId === entry.id) setHistoryId(null);
-                  } }}>Unarchive</button>
+                <button type="button" aria-label={`Unarchive impact ${entry.title}`} disabled={locked} style={buttonStyle}
+                  onClick={() => { void change((old,at,auditId) => restoreImpact(old,entry.id,actor,at,auditId)).then(saved => {
+                    if (saved && historyId === entry.id) setHistoryId(null);
+                  }); }}>Unarchive</button>
                 <button type="button" onClick={() => showHistory(entry.id)} style={buttonStyle}>History</button>
               </div>
             </div>)}
@@ -221,7 +250,7 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
           <div><strong>Audit history</strong><p style={{...mutedStyle, marginTop:4}}>{selectedHistory.title} · newest first · read-only</p></div>
           <button type="button" onClick={() => setHistoryId(null)} style={buttonStyle}>Close history</button>
         </div>
-        <p style={{...mutedStyle, margin:'8px 0'}}>Session-only snapshots. User identity is unverified until authentication is connected.</p>
+        <p style={{...mutedStyle, margin:'8px 0'}}>{cloudMode ? 'Supabase audit · verified user ID and server timestamp.' : 'Session-only snapshots · user identity is unverified.'}</p>
         {history.map(event => <details key={event.id} style={{borderTop:'1px solid #e2e8f0',padding:'9px 0',fontSize:12}}>
           <summary style={{cursor:'pointer',color:'#334155'}}><strong>Version {event.version}</strong> · {event.action} · {stamp(event.changedAt)} · {event.changedBy}</summary>
           <div className="psp-impact-audit-fields" style={{marginTop:9}}>

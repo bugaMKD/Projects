@@ -18,6 +18,8 @@ import { RELEASE_SCHEMA_VERSION } from '../models/ReleaseRecord';
 import { PSP_BACKUP_FORMAT, PSP_BACKUP_VERSION, serializeReleaseBackup } from '../services/ReleaseBackup';
 import { parseReleaseCollection } from '../repositories/LocalStorageReleaseRepository';
 import { ReleaseConflictError, SupabaseReleaseRepository } from '../repositories/SupabaseReleaseRepository';
+import { SupabaseDeliveryImpactRepository } from '../repositories/SupabaseDeliveryImpactRepository';
+import type { ImpactRegister } from '../models/DeliveryImpactAudit';
 
 /** Authenticated PSP workspace; all persistence goes to Supabase, never localStorage. */
 export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signingOut = false }: {
@@ -31,6 +33,9 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
   // Keep listing separate from the open release's revision snapshot. A list refresh
   // must never advance the save revision of a stale workspace.
   const listRepository = useMemo(() => new SupabaseReleaseRepository(client), [client, userId]);
+  const impactRepository = useMemo(() => new SupabaseDeliveryImpactRepository(client), [client, userId]);
+  const [impactRegister, setImpactRegister] = useState<ImpactRegister | null>(null);
+  const [impactError, setImpactError] = useState<string | null>(null);
   const [navigation, setNavigation] = useState<NavigationState>(INITIAL_NAVIGATION);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [session, setSession] = useState<WorkspaceSession | null>(null);
@@ -74,12 +79,12 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     : caught instanceof Error ? caught.message : 'Cloud operation failed.';
 
   // Pending guard must be synchronous: a double-click before React re-render cannot issue two writes.
-  const run = async (operation: () => Promise<void>) => {
+  const run = async <T,>(operation: () => Promise<T>): Promise<T> => {
     if (pendingRef.current || loading) throw new Error('Cloud operation already in progress.');
     pendingRef.current = true;
     setPending(true);
     setError(null);
-    try { await operation(); }
+    try { return await operation(); }
     catch (caught) { setError(explain(caught)); throw caught; }
     finally { pendingRef.current = false; setPending(false); }
   };
@@ -98,6 +103,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
       historical: { ...historicalMock },
       sprintMembers: DEFAULT_SPRINT_CAPACITY_MEMBERS.map(item => ({ ...item })),
     };
+    setImpactRegister(null); setImpactError(null);
     setSession(newWorkspaceSession(crypto.randomUUID(), new Date().toISOString(), inputs));
     setEpoch(value => value + 1);
     dirtyRef.current = true;
@@ -108,6 +114,9 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     runButton(async () => {
       const record = await repository.getRelease(id);
       if (!record) throw new Error('Release not found. Refresh the cloud release list.');
+      // Validate and load audit history before presenting an editable cloud release.
+      const impacts = await impactRepository.load(id);
+      setImpactRegister(impacts); setImpactError(null);
       setSession({ saved: record, committed: structuredClone(record.draft), persisted: true });
       setEpoch(value => value + 1);
       dirtyRef.current = false;
@@ -119,6 +128,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     runButton(async () => {
       const record = await repository.getRelease(id);
       if (!record) throw new Error('Source release not found. Refresh.');
+      setImpactRegister(null); setImpactError(null);
       setSession(duplicateReleaseToNewSession(record, crypto.randomUUID(), new Date().toISOString()));
       setEpoch(value => value + 1);
       dirtyRef.current = true;
@@ -132,7 +142,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     runButton(async () => {
       await repository.deleteRelease(id);
       setNavigation(current => reconcileDeletedRelease(current, id));
-      if (session?.saved.id === id) { setSession(null); dirtyRef.current = false; }
+      if (session?.saved.id === id) { setSession(null); setImpactRegister(null); setImpactError(null); dirtyRef.current = false; }
       await refresh();
     });
   };
@@ -163,6 +173,15 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     // Leave the UI/session unchanged until Supabase confirms the write.
     await repository.saveRelease(next);
     setSession({ saved: next, committed: structuredClone(next.draft), persisted: true });
+    if (!session.persisted) {
+      // A newly saved release is now eligible for delivery-impact writes.
+      // A failure to read impacts must NOT be reported as failure to save the release.
+      try { setImpactRegister(await impactRepository.load(next.id)); setImpactError(null); }
+      catch (caught) {
+        setImpactRegister(null);
+        setImpactError(caught instanceof Error ? `Release saved, but impacts could not load: ${caught.message}. Reopen release to retry.` : 'Release saved, but impact load failed. Reopen release.');
+      }
+    }
     dirtyRef.current = false;
     // A list-refresh failure must not be mistaken for a failed write.
     try { await refresh(); }
@@ -198,6 +217,15 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     }
     return saveResults(results);
   };
+
+  // One awaited server transaction per change. No optimistic UI/audit updates.
+  const commitImpact = (before: ImpactRegister, after: ImpactRegister): Promise<ImpactRegister> => run(async () => {
+    if (!session?.persisted || impactRegister === null) throw new Error('Save and reopen the release before editing delivery impacts.');
+    const confirmed = await impactRepository.apply(session.saved.id, before, after);
+    setImpactRegister(confirmed);
+    setImpactError(null);
+    return confirmed;
+  });
 
   const goWorkspace = () => {
     if (pendingRef.current || loading) return;
@@ -262,7 +290,9 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
         </section>}
         {!loading && navigation.tab === 'workspace' && session && <ReleaseWorkspace key={`${session.saved.id}:${epoch}`} session={session}
           onSaveDraft={saveDraft} onEstablishBaseline={establish} onRecordSprint={recordSprint}
-          onSaveActualChanges={correctSprint} onDirtyChange={value => { dirtyRef.current = value; }} />}
+          onSaveActualChanges={correctSprint} onDirtyChange={value => { dirtyRef.current = value; }}
+          impactCloudMode impactRegister={impactRegister} impactPending={pending}
+          impactError={impactError} onImpactCommit={commitImpact} />}
       </div>
     </section>
   </main>;

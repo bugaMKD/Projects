@@ -15,10 +15,18 @@ test('register still contains status, forecast inclusion, archive, and audit con
     assert.ok(source.includes(token), `Missing ${token}`);
   }
 });
-test('step 4.3 does not change audit model or chart contract', () => {
+test('delivery impact preserves audit and supports cloud persistence', () => {
   assert.match(source, /onEntriesChange\?\./);
   assert.match(source, /createImpact\(/);
   assert.match(source, /updateImpact\(/);
-  assert.match(source, /setRegister\(next\)/);
+
+  // Local mode
+  assert.match(source, /setLocalRegister\(next\)/);
+
+  // Supabase mode
+  assert.match(source, /await onCommit\(register, next\)/);
+
+  // Audit history remains available
   assert.match(source, /Session-only snapshots/);
+  assert.match(source, /Supabase audit/);
 });
