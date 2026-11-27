@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createImpact, emptyImpactRegister, historyForImpact, setImpactFlags, softDeleteImpact, updateImpact } from '../src/models/DeliveryImpactAudit.ts';
+import { createImpact, emptyImpactRegister, historyForImpact, setImpactFlags, softDeleteImpact, restoreImpact, updateImpact } from '../src/models/DeliveryImpactAudit.ts';
 
 const draft = { title:'External API', category:'dependency', mechanism:'throughput', start:'3', end:'7', value:'40', notes:'Team assumption', externalUrl:'' };
 const actor='Local user (unverified)';
@@ -32,7 +32,7 @@ test('forecast inclusion flag does not change resolution status',()=>{
 });
 test('soft delete retains record and history, but excludes from forecast',()=>{
  const state=softDeleteImpact(created(),'impact-1',actor,timestamp,'audit-2');
- assert.equal(state.entries.length,1); assert.equal(state.entries[0].isDeleted,true); assert.equal(state.entries[0].isAffectingDelivery,false);
+ assert.equal(state.entries.length,1); assert.equal(state.entries[0].isDeleted,true); assert.equal(state.entries[0].isAffectingDelivery,true);
  assert.equal(state.audit.length,2); assert.equal(state.audit[1].action,'deleted'); assert.equal(state.audit[1].snapshot.isDeleted,true);
  assert.throws(()=>softDeleteImpact(state,'impact-1',actor,timestamp,'audit-3'),/not found/);
 });
@@ -44,4 +44,27 @@ test('history is newest first, with no audit-event mutation',()=>{
  let state=created(); state=setImpactFlags(state,'impact-1',{isAffectingDelivery:false},actor,timestamp,'audit-2');
  assert.deepEqual(historyForImpact(state,'impact-1').map(e=>e.version),[2,1]);
  assert.ok(Object.isFrozen(state.audit[0]));
+});
+
+test('unarchive changes only isDeleted and appends one restored audit snapshot',()=>{
+ const original = setImpactFlags(created(),'impact-1',{isActive:false,isAffectingDelivery:true},actor,timestamp,'audit-2');
+ const archived = softDeleteImpact(original,'impact-1',actor,timestamp,'audit-3');
+ const previous = archived.entries[0];
+ const restored = restoreImpact(archived,'impact-1',actor,timestamp,'audit-4');
+ assert.deepEqual(restored.entries[0],{...previous,isDeleted:false});
+ assert.equal(restored.audit.length,archived.audit.length+1);
+ assert.equal(restored.audit.at(-1).action,'restored');
+ assert.equal(restored.audit.at(-1).version,4);
+ assert.equal(restored.audit.at(-1).snapshot.isDeleted,false);
+ assert.equal(restored.audit.at(-2).snapshot.isDeleted,true);
+ assert.deepEqual(historyForImpact(restored,'impact-1').map(e=>e.action),['restored','deleted','updated','created']);
+ assert.throws(()=>restoreImpact(restored,'impact-1',actor,timestamp,'audit-5'),/Archived register item not found/);
+});
+test('archive and restore preserve disabled inclusion and unresolved state',()=>{
+ const changed=setImpactFlags(created(),'impact-1',{isAffectingDelivery:false,isActive:true},actor,timestamp,'audit-2');
+ const archived=softDeleteImpact(changed,'impact-1',actor,timestamp,'audit-3');
+ const restored=restoreImpact(archived,'impact-1',actor,timestamp,'audit-4');
+ assert.equal(restored.entries[0].isActive,true);
+ assert.equal(restored.entries[0].isAffectingDelivery,false);
+ assert.equal(restored.entries[0].isDeleted,false);
 });

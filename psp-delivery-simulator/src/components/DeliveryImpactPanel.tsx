@@ -1,131 +1,242 @@
 import { useEffect, useState } from 'react';
 import { type DeliveryImpactEntry, type ImpactEntryDraft } from '../models/DeliveryImpactEntry';
-import { createImpact, emptyImpactRegister, historyForImpact, setImpactFlags, softDeleteImpact, updateImpact, type ImpactRegister } from '../models/DeliveryImpactAudit';
+import { createImpact, emptyImpactRegister, historyForImpact, setImpactFlags, softDeleteImpact, restoreImpact, updateImpact, type ImpactRegister } from '../models/DeliveryImpactAudit';
 
 const emptyDraft = (): ImpactEntryDraft => ({
   title: '', category: 'dependency', mechanism: 'throughput', start: '3', end: '5',
   value: '40', notes: '', externalUrl: '',
 });
-const toDraft = (e: DeliveryImpactEntry): ImpactEntryDraft => ({
-  title:e.title, category:e.category, mechanism:e.mechanism, start:String(e.start), end:String(e.end),
-  value:String(e.mechanism === 'throughput' ? e.deliveryAffectedPercent : e.blockedStoryPoints),
-  notes:e.notes, externalUrl:e.externalUrl ?? '',
+const toDraft = (entry: DeliveryImpactEntry): ImpactEntryDraft => ({
+  title: entry.title, category: entry.category, mechanism: entry.mechanism,
+  start: String(entry.start), end: String(entry.end),
+  value: String(entry.mechanism === 'throughput' ? entry.deliveryAffectedPercent : entry.blockedStoryPoints),
+  notes: entry.notes, externalUrl: entry.externalUrl ?? '',
 });
 
-/** Session-only impact register. Step 5 will persist records and snapshots atomically. */
-export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: { scopeStoryPoints: number; onEntriesChange?: (entries: DeliveryImpactEntry[]) => void }) {
+const fieldStyle: React.CSSProperties = {
+  width: '100%', boxSizing: 'border-box', padding: '9px 10px', border: '1px solid #cbd5e1',
+  borderRadius: 7, font: 'inherit', fontSize: 13, minWidth: 0,
+};
+const buttonStyle: React.CSSProperties = {
+  padding: '7px 10px', border: '1px solid #cbd5e1', borderRadius: 7,
+  background: '#fff', color: '#334155', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+};
+const mutedStyle: React.CSSProperties = { fontSize: 12, color: '#64748b', margin: 0 };
+const categoryLabel = (category: DeliveryImpactEntry['category']) =>
+  category === 'dependency' ? 'Dependency' : category === 'risk' ? 'Risk' : 'Impediment';
+const impactLabel = (entry: DeliveryImpactEntry) => entry.mechanism === 'throughput'
+  ? `${entry.deliveryAffectedPercent}% delivery affected` : `${entry.blockedStoryPoints} SP blocked`;
+const stamp = (value: string) => new Date(value).toLocaleString();
+
+/** Step 4.3: presentation only. The register and append-only audit remain session-only until Step 5. */
+export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange }: {
+  scopeStoryPoints: number;
+  onEntriesChange?: (entries: DeliveryImpactEntry[]) => void;
+}) {
   const [register, setRegister] = useState<ImpactRegister>(emptyImpactRegister);
   const entries = register.entries as DeliveryImpactEntry[];
   useEffect(() => { onEntriesChange?.(entries); }, [entries, onEntriesChange]);
+
   const [form, setForm] = useState<ImpactEntryDraft>(emptyDraft);
+  const [formMode, setFormMode] = useState<'closed' | 'add' | 'edit'>('closed');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingActive, setEditingActive] = useState(true);
   const [editingAffecting, setEditingAffecting] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
   const [historyId, setHistoryId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const actor = 'Local user (unverified)'; // Replace with verified auth identity in Step 5.
-  const fieldStyle: React.CSSProperties = { width:'100%', boxSizing:'border-box', padding:'8px 10px', border:'1px solid #cbd5e1', borderRadius:6, font:'inherit', fontSize:13 };
-  const actionStyle: React.CSSProperties = { padding:'6px 10px', border:'1px solid #cbd5e1', borderRadius:6, background:'#fff', cursor:'pointer' };
-  const update = <K extends keyof ImpactEntryDraft>(key: K, value: ImpactEntryDraft[K]) => { setForm(v => ({...v,[key]:value})); setError(null); };
-  const resetForm = () => { setEditingId(null); setForm(emptyDraft()); setEditingActive(true); setEditingAffecting(true); setError(null); };
+  const actor = 'Local user (unverified)';
+
+  const resetForm = () => {
+    setFormMode('closed'); setEditingId(null); setForm(emptyDraft());
+    setEditingActive(true); setEditingAffecting(true); setError(null);
+  };
+  const update = <K extends keyof ImpactEntryDraft>(key: K, value: ImpactEntryDraft[K]) => {
+    setForm(current => ({ ...current, [key]: value })); setError(null);
+  };
   const change = (callback: (old: ImpactRegister, at: string, auditId: string) => ImpactRegister) => {
     try {
-      // Use current register synchronously so validation errors are shown here.
-      const updated = callback(register, new Date().toISOString(), crypto.randomUUID());
-      setRegister(updated);
-      setError(null);
-      return true;
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Delivery impact update failed.'); return false; }
+      const next = callback(register, new Date().toISOString(), crypto.randomUUID());
+      setRegister(next); setError(null); return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Delivery impact update failed.');
+      return false;
+    }
+  };
+  const add = () => {
+    setForm(emptyDraft()); setEditingId(null); setEditingActive(true);
+    setEditingAffecting(true); setFormMode('add'); setHistoryId(null); setError(null); setExpanded(true);
+  };
+  const edit = (entry: DeliveryImpactEntry) => {
+    setEditingId(entry.id); setForm(toDraft(entry)); setEditingActive(entry.isActive);
+    setEditingAffecting(entry.isAffectingDelivery); setFormMode('edit');
+    setHistoryId(null); setError(null); setExpanded(true);
   };
   const save = () => {
-    const ok = change((old, at, auditId) => editingId
-      ? updateImpact(old, editingId, form, scopeStoryPoints, {isActive:editingActive,isAffectingDelivery:editingAffecting}, actor, at, auditId)
+    const saved = change((old, at, auditId) => formMode === 'edit' && editingId
+      ? updateImpact(old, editingId, form, scopeStoryPoints,
+        { isActive: editingActive, isAffectingDelivery: editingAffecting }, actor, at, auditId)
       : createImpact(old, form, scopeStoryPoints, crypto.randomUUID(), actor, at, auditId));
-    if (ok) resetForm();
+    if (saved) resetForm();
   };
-  const edit = (e: DeliveryImpactEntry) => {
-    setEditingId(e.id); setForm(toDraft(e)); setEditingActive(e.isActive); setEditingAffecting(e.isAffectingDelivery);
-    setError(null);
+  const showHistory = (id: string) => {
+    setHistoryId(current => current === id ? null : id);
+    resetForm(); setExpanded(true);
   };
-  const available = entries.filter(e => !e.isDeleted);
+  const visible = entries.filter(e => !e.isDeleted);
   const archived = entries.filter(e => e.isDeleted);
+  const included = visible.filter(e => e.isAffectingDelivery).length;
+  const unresolved = visible.filter(e => e.isActive).length;
+  const selectedHistory = entries.find(e => e.id === historyId);
   const history = historyId ? historyForImpact(register, historyId) : [];
-  return <section className="panel psp-delivery-impact-panel" aria-label="Delivery Impact" style={{ marginBottom:20, minWidth:0 }}>
-    <div className="section-heading"><div className="eyebrow">Scenario assumptions · Preview</div><h2>Delivery Impact</h2>
-      <p>Risks, dependencies and impediments. Each change creates a session-only audit snapshot; save-to-release comes in Step 5.</p></div>
-    <h3 style={{fontSize:14,margin:'12px 0'}}>{editingId ? 'Edit Delivery Impact' : 'Add Delivery Impact'}</h3>
-    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))',gap:12,alignItems:'end'}}>
-      <label style={{display:'grid',gap:6,fontSize:13,fontWeight:600,gridColumn:'1 / -1'}}>Description
-        <input aria-label="Impact description" maxLength={160} value={form.title} onChange={e => update('title',e.target.value)} placeholder="e.g. External API not available" style={fieldStyle}/>
-      </label>
-      <label style={{display:'grid',gap:6,fontSize:13,fontWeight:600}}>Type
-        <select aria-label="Impact type" value={form.category} onChange={e => update('category',e.target.value as ImpactEntryDraft['category'])} style={fieldStyle}>
-          <option value="dependency">Dependency</option><option value="risk">Risk</option><option value="impediment">Impediment</option>
-        </select>
-      </label>
-      <label style={{display:'grid',gap:6,fontSize:13,fontWeight:600}}>Impact mechanism
-        <select aria-label="Impact mechanism" value={form.mechanism} onChange={e => update('mechanism',e.target.value as ImpactEntryDraft['mechanism'])} style={fieldStyle}>
-          <option value="throughput">Delivery Impact (%)</option><option value="blockedScope">Blocked scope (SP)</option>
-        </select>
-      </label>
-      <label style={{display:'grid',gap:6,fontSize:13,fontWeight:600}}>Starts after sprint
-        <input aria-label="Impact start boundary" type="number" min="0" step="any" value={form.start} onChange={e => update('start',e.target.value)} style={fieldStyle}/>
-      </label>
-      <label style={{display:'grid',gap:6,fontSize:13,fontWeight:600}}>Resolved after sprint (impact end)
-        <input aria-label="Impact resolution boundary" type="number" min="0" step="any" value={form.end} onChange={e => update('end',e.target.value)} style={fieldStyle}/>
-      </label>
-      <label style={{display:'grid',gap:6,fontSize:13,fontWeight:600}}>{form.mechanism === 'throughput' ? 'Delivery affected (%)' : 'Blocked scope (SP)'}
-        <input aria-label="Impact value" type="number" min="0" max={form.mechanism === 'throughput' ? 100 : scopeStoryPoints} step="any" value={form.value} onChange={e => update('value',e.target.value)} style={fieldStyle}/>
-      </label>
-      <label style={{display:'grid',gap:6,fontSize:13,fontWeight:600}}>External item URL (optional)
-        <input aria-label="Impact external link" type="url" value={form.externalUrl} onChange={e => update('externalUrl',e.target.value)} placeholder="https://dev.azure.com/..." style={fieldStyle}/>
-      </label>
-      <label style={{display:'grid',gap:6,fontSize:13,fontWeight:600,gridColumn:'1 / -1'}}>Notes (optional)
-        <textarea aria-label="Impact notes" rows={2} maxLength={2000} value={form.notes} onChange={e => update('notes',e.target.value)} placeholder="Assumptions agreed with the team" style={fieldStyle}/>
-      </label>
-      {editingId && <div style={{gridColumn:'1 / -1',display:'flex',flexWrap:'wrap',gap:14,fontSize:13}}>
-        <label><input type="checkbox" checked={editingActive} onChange={e => setEditingActive(e.target.checked)}/> Unresolved (isActive)</label>
-        <label><input type="checkbox" checked={editingAffecting} onChange={e => setEditingAffecting(e.target.checked)}/> Include impact in forecast</label>
-      </div>}
+
+  return <section className="panel psp-delivery-impact-panel" aria-label="Delivery Impact"
+    style={{ minWidth: 0, marginBottom: 20, padding: 16 }}>
+    <div style={{ display:'flex', flexWrap:'wrap', gap:10, alignItems:'flex-start', justifyContent:'space-between' }}>
+      <div style={{ minWidth: 0, flex:'1 1 160px' }}>
+        <div style={{ color:'#172b4d', fontSize:18, fontWeight:700 }}>Delivery Impact</div>
+        <p style={{ ...mutedStyle, marginTop:4 }}>
+          {visible.length} visible · {unresolved} unresolved · {included} included in forecast
+        </p>
+      </div>
+      <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+        <button type="button" onClick={add} style={{ ...buttonStyle, background:'#2563eb', color:'#fff', borderColor:'#2563eb' }}>+ Add impact</button>
+        <button type="button" aria-expanded={expanded} aria-label={expanded ? 'Collapse Delivery Impact' : 'Expand Delivery Impact'}
+          onClick={() => setExpanded(current => !current)} style={buttonStyle}>{expanded ? 'Collapse' : 'Expand'}</button>
+      </div>
     </div>
-    <p style={{fontSize:12,color:'#64738b',marginTop:10}}>Sprint boundaries: 3 = end S3; 3.5 = halfway through S4. Resolution status and impact period are independent. Multiple overlapping impacts require a team-agreed combined assumption.</p>
-    {error && <p role="alert" style={{color:'#b42318'}}>{error}</p>}
-    <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-      <button type="button" onClick={save} style={{border:0,borderRadius:8,padding:'9px 14px',background:'#2563eb',color:'#fff',fontWeight:700,cursor:'pointer'}}>{editingId ? 'Save changes' : '+ Add delivery impact'}</button>
-      {editingId && <button type="button" onClick={resetForm} style={actionStyle}>Cancel</button>}
-    </div>
-    <div aria-label="Delivery impact entries" style={{display:'grid',gap:8,marginTop:16}}>
-      {available.length === 0 ? <p style={{color:'#64738b',fontSize:13}}>No visible delivery impacts.</p> : available.map(entry =>
-        <div key={entry.id} style={{border:entry.id===editingId?'2px solid #2563eb':'1px solid #e2e8f0',borderRadius:8,padding:'12px',display:'flex',gap:12,alignItems:'start',justifyContent:'space-between',flexWrap:'wrap'}}>
-          <div style={{minWidth:0,flex:'1 1 220px'}}>
-            <strong>{entry.title}</strong>
-            <div style={{fontSize:12,color:'#64738b',marginTop:4}}>{entry.category} · after S{entry.start} to after S{entry.end} · {entry.mechanism==='throughput'?`${entry.deliveryAffectedPercent}% delivery affected`:`${entry.blockedStoryPoints} SP blocked`}</div>
-            <div style={{fontSize:12,color:'#64738b',marginTop:4}}>{entry.isActive ? 'Unresolved' : 'Resolved'} · {entry.isAffectingDelivery ? 'Included in forecast' : 'Excluded from forecast'}</div>
-            {entry.notes && <p style={{fontSize:12,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{entry.notes}</p>}
-            {entry.externalUrl && <a href={entry.externalUrl} target="_blank" rel="noopener noreferrer" style={{fontSize:12}}>Open external item</a>}
-          </div>
-          <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
-            <button type="button" style={actionStyle} onClick={() => edit(entry)}>Edit</button>
-            <button type="button" style={actionStyle} onClick={() => { setHistoryId(entry.id); }}>History</button>
-            <button type="button" style={actionStyle} onClick={() => {change((old,at,auditId)=>setImpactFlags(old,entry.id,{isActive:!entry.isActive},actor,at,auditId));}}>Mark {entry.isActive?'resolved':'unresolved'}</button>
-            <button type="button" style={actionStyle} onClick={() => {change((old,at,auditId)=>setImpactFlags(old,entry.id,{isAffectingDelivery:!entry.isAffectingDelivery},actor,at,auditId));}}> {entry.isAffectingDelivery?'Exclude':'Include'} </button>
-            <button type="button" aria-label={`Remove impact ${entry.title}`} onClick={() => {if(change((old,at,auditId)=>softDeleteImpact(old,entry.id,actor,at,auditId)) && editingId===entry.id) resetForm();}} style={actionStyle}>Remove</button>
-          </div>
+
+    {expanded && <div style={{ marginTop:14 }}>
+      <style>{`.psp-impact-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; } .psp-impact-row { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:10px; } .psp-impact-actions { display:flex; gap:6px; flex-wrap:wrap; } .psp-impact-audit-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:8px; }`}</style>
+      {formMode !== 'closed' && <div aria-label={formMode === 'edit' ? 'Edit Delivery Impact' : 'Add Delivery Impact'}
+        style={{ padding:14, background:'#f8fafc', border:'1px solid #cbd5e1', borderRadius:10, marginBottom:14 }}>
+        <div className="psp-impact-row" style={{ alignItems:'center', marginBottom:12 }}>
+          <strong style={{ fontSize:15 }}>{formMode === 'edit' ? 'Edit Delivery Impact' : 'Add Delivery Impact'}</strong>
+          <button type="button" onClick={resetForm} style={buttonStyle}>Cancel</button>
         </div>
-      )}
-    </div>
-    <div style={{marginTop:14}}>
-      <button type="button" onClick={() => setShowArchived(v => !v)} style={actionStyle}>{showArchived ? 'Hide' : 'Show'} archived ({archived.length})</button>
-      {showArchived && <div aria-label="Archived delivery impacts" style={{display:'grid',gap:8,marginTop:10}}>{archived.length===0?'No archived items.':archived.map(e=><div key={e.id} style={{padding:10,border:'1px solid #e2e8f0',borderRadius:8}}><strong>{e.title}</strong> · Deleted <button type="button" onClick={()=>setHistoryId(e.id)} style={{...actionStyle,marginLeft:8}}>History</button></div>)}</div>}
-    </div>
-    {historyId && <div aria-label="Delivery impact audit history" style={{marginTop:16,border:'1px solid #cbd5e1',borderRadius:8,padding:12}}>
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8}}><strong>Audit history · {entries.find(e=>e.id===historyId)?.title}</strong><button type="button" onClick={()=>setHistoryId(null)} style={actionStyle}>Close history</button></div>
-      <p style={{fontSize:12,color:'#64738b'}}>Read-only snapshots, newest first. Local user identity is unverified until authentication is connected.</p>
-      {history.map(event=><details key={event.id} style={{borderTop:'1px solid #e2e8f0',padding:'8px 0',fontSize:12}}>
-        <summary style={{cursor:'pointer'}}>Version {event.version} · {event.action} · {new Date(event.changedAt).toLocaleString()} · {event.changedBy}</summary>
-        <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',marginTop:7}}>{JSON.stringify(event.snapshot,null,2)}</div>
-      </details>)}
+        <div className="psp-impact-grid">
+          <label style={{ display:'grid', gap:6, fontSize:13, fontWeight:600, gridColumn:'1 / -1' }}>Description
+            <input aria-label="Impact description" maxLength={160} value={form.title} onChange={e => update('title',e.target.value)} placeholder="e.g. External API not available" style={fieldStyle}/>
+          </label>
+          <label style={{ display:'grid', gap:6, fontSize:13, fontWeight:600 }}>Type
+            <select aria-label="Impact type" value={form.category} onChange={e => update('category',e.target.value as ImpactEntryDraft['category'])} style={fieldStyle}>
+              <option value="dependency">Dependency</option><option value="risk">Risk</option><option value="impediment">Impediment</option>
+            </select>
+          </label>
+          <label style={{ display:'grid', gap:6, fontSize:13, fontWeight:600 }}>Impact mechanism
+            <select aria-label="Impact mechanism" value={form.mechanism} onChange={e => update('mechanism',e.target.value as ImpactEntryDraft['mechanism'])} style={fieldStyle}>
+              <option value="throughput">Delivery Impact (%)</option><option value="blockedScope">Blocked scope (SP)</option>
+            </select>
+          </label>
+          <label style={{ display:'grid', gap:6, fontSize:13, fontWeight:600 }}>Starts after sprint
+            <input aria-label="Impact start boundary" type="number" min="0" step="any" value={form.start} onChange={e => update('start',e.target.value)} style={fieldStyle}/>
+          </label>
+          <label style={{ display:'grid', gap:6, fontSize:13, fontWeight:600 }}>Impact ends after sprint
+            <input aria-label="Impact resolution boundary" type="number" min="0" step="any" value={form.end} onChange={e => update('end',e.target.value)} style={fieldStyle}/>
+          </label>
+          <label style={{ display:'grid', gap:6, fontSize:13, fontWeight:600 }}>{form.mechanism === 'throughput' ? 'Delivery affected (%)' : 'Blocked scope (SP)'}
+            <input aria-label="Impact value" type="number" min="0" max={form.mechanism === 'throughput' ? 100 : scopeStoryPoints} step="any" value={form.value} onChange={e => update('value',e.target.value)} style={fieldStyle}/>
+          </label>
+          <label style={{ display:'grid', gap:6, fontSize:13, fontWeight:600 }}>External item URL (optional)
+            <input aria-label="Impact external link" type="url" value={form.externalUrl} onChange={e => update('externalUrl',e.target.value)} placeholder="https://dev.azure.com/..." style={fieldStyle}/>
+          </label>
+          <label style={{ display:'grid', gap:6, fontSize:13, fontWeight:600, gridColumn:'1 / -1' }}>Notes (optional)
+            <textarea aria-label="Impact notes" rows={2} maxLength={2000} value={form.notes} onChange={e => update('notes',e.target.value)} placeholder="Assumptions agreed with the team" style={fieldStyle}/>
+          </label>
+          {formMode === 'edit' && <div style={{ gridColumn:'1 / -1', display:'flex', gap:14, flexWrap:'wrap', fontSize:13 }}>
+            <label><input type="checkbox" checked={editingActive} onChange={e => setEditingActive(e.target.checked)}/> Unresolved (isActive)</label>
+            <label><input type="checkbox" checked={editingAffecting} onChange={e => setEditingAffecting(e.target.checked)}/> Include impact in forecast</label>
+          </div>}
+        </div>
+        <p style={{ ...mutedStyle, margin:'10px 0' }}>Boundary 3 = end of S3; 3.5 = halfway through S4. Resolution status and impact period are independent.</p>
+        <button type="button" onClick={save} style={{ ...buttonStyle, background:'#2563eb',color:'#fff',borderColor:'#2563eb',fontSize:13 }}>
+          {formMode === 'edit' ? 'Save changes' : 'Add delivery impact'}
+        </button>
+      </div>}
+
+      <div aria-label="Delivery impact entries" style={{ display:'grid', gap:8 }}>
+        {visible.length === 0 && <p style={mutedStyle}>No delivery impacts yet. Add a risk, dependency or impediment to test its effect on the forecast.</p>}
+        {visible.map(entry => <div key={entry.id} style={{ border:entry.id === editingId ? '2px solid #2563eb' : '1px solid #e2e8f0', borderRadius:9, padding:11 }}>
+          <div className="psp-impact-row">
+            <div style={{ minWidth:0, flex:'1 1 180px' }}>
+              <div style={{ display:'flex', gap:7, flexWrap:'wrap', alignItems:'center' }}>
+                <strong style={{ color:'#172b4d', fontSize:13, overflowWrap:'anywhere' }}>{entry.title}</strong>
+                <span style={{ ...mutedStyle, background:entry.isActive?'#ecfdf5':'#f1f5f9',color:entry.isActive?'#166534':'#475569',padding:'2px 7px',borderRadius:20 }}>
+                  {entry.isActive ? 'Unresolved' : 'Resolved'}
+                </span>
+              </div>
+              <p style={{ ...mutedStyle, marginTop:5 }}>{categoryLabel(entry.category)} · {impactLabel(entry)} · after S{entry.start} to S{entry.end}</p>
+              <label style={{ display:'inline-flex',gap:6,alignItems:'center',marginTop:7,fontSize:12,color:'#334155',cursor:'pointer' }}>
+                <input type="checkbox" aria-label={`Include ${entry.title} in forecast`} checked={entry.isAffectingDelivery}
+                  onChange={e => { change((old,at,auditId) => setImpactFlags(old,entry.id,{isAffectingDelivery:e.target.checked},actor,at,auditId)); }}/>
+                Included in forecast
+              </label>
+              {entry.externalUrl && <div style={{ marginTop:4 }}><a href={entry.externalUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize:12 }}>Open external item</a></div>}
+            </div>
+            <div className="psp-impact-actions">
+              <button type="button" onClick={() => edit(entry)} style={buttonStyle}>Edit</button>
+              <button type="button" aria-expanded={historyId === entry.id} onClick={() => showHistory(entry.id)} style={buttonStyle}>History</button>
+              <details style={{ position:'relative' }}>
+                <summary aria-label={`More actions for ${entry.title}`} style={{ ...buttonStyle, listStyle:'none',userSelect:'none' }}>More ▾</summary>
+                <div style={{ display:'grid', gap:5, padding:8, marginTop:5, border:'1px solid #cbd5e1', background:'#fff', borderRadius:7, position:'absolute', right:0, top:'100%', zIndex:5, minWidth:150, boxShadow:'0 6px 18px #0f172a15' }}>
+                  <button type="button" style={buttonStyle} onClick={() => change((old,at,auditId) => setImpactFlags(old,entry.id,{isActive:!entry.isActive},actor,at,auditId))}>
+                    Mark {entry.isActive ? 'resolved' : 'unresolved'}
+                  </button>
+                  <button type="button" aria-label={`Remove impact ${entry.title}`} style={{ ...buttonStyle,color:'#b42318' }} onClick={() => {
+                    if (window.confirm(`Archive "${entry.title}"? Its audit history will be retained.`) && change((old,at,auditId) => softDeleteImpact(old,entry.id,actor,at,auditId))) {
+                      if (editingId === entry.id) resetForm(); if (historyId === entry.id) setHistoryId(null);
+                    }
+                  }}>Archive</button>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>)}
+      </div>
+
+      {error && <p role="alert" style={{ fontSize:12,color:'#b42318',margin:'10px 0' }}>{error}</p>}
+
+      <div style={{ marginTop:12 }}>
+        <button type="button" onClick={() => setShowArchived(current => !current)} aria-expanded={showArchived} style={buttonStyle}>
+          {showArchived ? 'Hide' : 'Show'} archived ({archived.length})
+        </button>
+        {showArchived && <div aria-label="Archived delivery impacts" style={{ display:'grid',gap:7,marginTop:8 }}>
+          {archived.length === 0 ? <p style={mutedStyle}>No archived items.</p> : archived.map(entry =>
+            <div key={entry.id} className="psp-impact-row" style={{ padding:10,border:'1px solid #e2e8f0',borderRadius:8,alignItems:'center' }}>
+              <div><strong style={{fontSize:13}}>{entry.title}</strong><p style={mutedStyle}>Archived · {categoryLabel(entry.category)}</p></div>
+              <div className="psp-impact-actions">
+                <button type="button" aria-label={`Unarchive impact ${entry.title}`} style={buttonStyle}
+                  onClick={() => { if (change((old,at,auditId) => restoreImpact(old,entry.id,actor,at,auditId))) {
+                    if (historyId === entry.id) setHistoryId(null);
+                  } }}>Unarchive</button>
+                <button type="button" onClick={() => showHistory(entry.id)} style={buttonStyle}>History</button>
+              </div>
+            </div>)}
+        </div>}
+      </div>
+
+      {selectedHistory && <div aria-label="Delivery impact audit history" style={{ marginTop:13,padding:12,border:'1px solid #cbd5e1',borderRadius:9,background:'#f8fafc' }}>
+        <div className="psp-impact-row" style={{alignItems:'center'}}>
+          <div><strong>Audit history</strong><p style={{...mutedStyle, marginTop:4}}>{selectedHistory.title} · newest first · read-only</p></div>
+          <button type="button" onClick={() => setHistoryId(null)} style={buttonStyle}>Close history</button>
+        </div>
+        <p style={{...mutedStyle, margin:'8px 0'}}>Session-only snapshots. User identity is unverified until authentication is connected.</p>
+        {history.map(event => <details key={event.id} style={{borderTop:'1px solid #e2e8f0',padding:'9px 0',fontSize:12}}>
+          <summary style={{cursor:'pointer',color:'#334155'}}><strong>Version {event.version}</strong> · {event.action} · {stamp(event.changedAt)} · {event.changedBy}</summary>
+          <div className="psp-impact-audit-fields" style={{marginTop:9}}>
+            <div><strong>Type</strong><p style={mutedStyle}>{categoryLabel(event.snapshot.category)}</p></div>
+            <div><strong>Impact</strong><p style={mutedStyle}>{impactLabel(event.snapshot)}</p></div>
+            <div><strong>Impact window</strong><p style={mutedStyle}>After S{event.snapshot.start} to S{event.snapshot.end}</p></div>
+            <div><strong>Resolution status</strong><p style={mutedStyle}>{event.snapshot.isActive?'Unresolved':'Resolved'}</p></div>
+            <div><strong>Forecast</strong><p style={mutedStyle}>{event.snapshot.isAffectingDelivery?'Included':'Excluded'}</p></div>
+            <div><strong>Archived</strong><p style={mutedStyle}>{event.snapshot.isDeleted?'Yes':'No'}</p></div>
+          </div>
+          {event.snapshot.notes && <p style={{...mutedStyle,marginTop:9,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}><strong>Notes:</strong> {event.snapshot.notes}</p>}
+          {event.snapshot.externalUrl && <p style={{...mutedStyle,marginTop:6,overflowWrap:'anywhere'}}><strong>External URL:</strong> {event.snapshot.externalUrl}</p>}
+          <p style={{...mutedStyle,marginTop:6}}><strong>Description:</strong> {event.snapshot.title}</p>
+        </details>)}
+      </div>}
     </div>}
   </section>;
 }

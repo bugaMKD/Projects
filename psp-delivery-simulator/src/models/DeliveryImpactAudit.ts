@@ -1,6 +1,6 @@
 import { parseDeliveryImpactEntry, type DeliveryImpactEntry, type ImpactEntryDraft } from './DeliveryImpactEntry';
 
-export type ImpactAuditAction = 'created' | 'updated' | 'deleted';
+export type ImpactAuditAction = 'created' | 'updated' | 'deleted' | 'restored';
 export interface ImpactAuditRecord {
   readonly id: string;
   readonly impactId: string;
@@ -48,8 +48,14 @@ export function setImpactFlags(register: ImpactRegister, id: string, flags: Part
 }
 export function softDeleteImpact(register: ImpactRegister, id: string, actor: string, at: string, auditId: string): ImpactRegister {
   const current = requireImpact(register, id);
-  const deleted = { ...current, isDeleted: true, isAffectingDelivery: false };
+  const deleted = { ...current, isDeleted: true };
   return append(register, deleted, 'deleted', actor, at, auditId);
+}
+/** Restore archived entry without changing either independent status flag or any impact assumptions. */
+export function restoreImpact(register: ImpactRegister, id: string, actor: string, at: string, auditId: string): ImpactRegister {
+  const current = register.entries.find(e => e.id === id);
+  if (!current || !current.isDeleted) throw new Error('Archived register item not found.');
+  return append(register, { ...current, isDeleted: false }, 'restored', actor, at, auditId);
 }
 export function historyForImpact(register: ImpactRegister, id: string): readonly ImpactAuditRecord[] {
   return register.audit.filter(r => r.impactId === id).sort((a, b) => b.version - a.version);
