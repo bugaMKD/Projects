@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { capacityBuckets } from './mockData';
 import { buildReleaseChartDataset } from './services/releaseChartData';
+import { buildDeliveryImpactChart } from './services/deliveryImpactChart';
+import type { DeliveryImpactEntry } from './models/DeliveryImpactEntry';
 import { DeliveryImpactPanel } from './components/DeliveryImpactPanel';
 import type { ReleaseInputs } from './models/ReleaseRecord';
 import type { WorkspaceSession } from './services/ReleaseWorkspaceOperations';
@@ -48,6 +50,8 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
   const savedResults = getSprintResults(session.saved);
   const savedActuals = session.saved.completedSprintPoints;
   const established = session.saved.establishedBaseline;
+  const [impactEntries, setImpactEntries] = useState<DeliveryImpactEntry[]>([]);
+  const [showAllSimulated, setShowAllSimulated] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<'planning' | 'history'>('planning');
   // Each accordion controls the complete panel, not only the input fields.
   // Native <details> keeps mounted inputs intact when collapsed.
@@ -94,6 +98,10 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
   const data = useMemo(() => established
     ? buildEstablishedBaselineDataset(established, completedActuals)
     : draftData, [established, completedActuals, draftData]);
+  const impactChart = useMemo(() => buildDeliveryImpactChart(
+    data, established?.release.scopeStoryPoints ?? validDraft.scopeStoryPoints,
+    completedActuals, impactEntries,
+  ), [data, established, validDraft.scopeStoryPoints, completedActuals, impactEntries]);
   // Planning summary follows draft inputs until the BL is established, then uses its frozen assumptions.
   const baselineCapacity = useMemo(() => summarizeReleaseCapacity(
     established?.historical ?? validHistorical,
@@ -308,9 +316,8 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
     .psp-combined-planning .psp-chart-pane .chart-wrap { min-height: 365px; }
   }
 `}</style>
-      <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} />
       <section className="panel psp-combined-planning" aria-label="Interactive release planning" style={{marginBottom:20}}>
-      <div className="psp-planning-compare" style={{display:'grid',gridTemplateColumns:'minmax(0, 2fr) minmax(0, 3fr)',gap:16,alignItems:'stretch',marginBottom:0}}>
+      <div className="psp-planning-compare" style={{display:'grid',gridTemplateColumns:'minmax(0, 1fr) minmax(0, 1fr)',gap:16,alignItems:'stretch',marginBottom:0}}>
       <section className="panel psp-capacity-pane" aria-label="BL future team capacity" style={{marginBottom:20}}>
         <div className="psp-capacity-body">
           <div className="psp-capacity-heading" style={{color:'#172b4d',marginBottom:12}}>
@@ -367,8 +374,14 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
         </div>
         
       </section>
-      <section className="panel chart-panel psp-chart-pane"><SectionHeading eyebrow={established ? '01 / Established BL vs reality' : '01 / Draft BL vs reality'} title="Release burn-up" description="All three BL lines begin at Start. After establishment the BL lines are fixed; actual delivery remains separate." />
-        <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><LineChart data={data.chartData} margin={{top:16,right:16,bottom:12,left:0}}>
+      <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} onEntriesChange={setImpactEntries} />
+      <section className="panel chart-panel psp-chart-pane" style={{gridColumn:'1 / -1'}}><SectionHeading eyebrow={established ? '01 / Established BL vs reality' : '01 / Draft BL vs reality'} title="Release burn-up" description="All three BL lines begin at Start. After establishment the BL lines are fixed; actual delivery remains separate." />
+        {impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery) && <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',margin:'10px 0',fontSize:12}}>
+          <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showAllSimulated} onChange={e => setShowAllSimulated(e.target.checked)}/> Show simulated optimistic and pessimistic</label>
+          {impactChart.error ? <span role="alert" style={{color:'#b42318'}}>Simulation not applied: {impactChart.error}</span> :
+            <span role="status">Simulated realistic completion: {formatFinish(impactChart.completionSprints?.realistic ?? null)} · Session preview (not saved)</span>}
+        </div>}
+        <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><LineChart data={impactChart.chartData} margin={{top:16,right:16,bottom:12,left:0}}>
           <CartesianGrid stroke="#e8edf4" strokeDasharray="3 5" vertical={false}/>
           <XAxis dataKey="sprint" tickLine={false} axisLine={false} tick={{fill:'#64738b',fontSize:12}} dy={10}/>
           <YAxis tickLine={false} axisLine={false} tick={{fill:'#64738b',fontSize:12}} width={42} domain={[0, Math.ceil(Math.max(displayedRelease.scopeStoryPoints, data.completed, 1) / 40) * 40]}/>
@@ -379,9 +392,12 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
           <Line name="BL Optimistic" type="linear" dataKey="optimistic" stroke="#19986f" strokeWidth={2.5} dot={false} isAnimationActive={false}/>
           <Line name="BL Realistic" type="linear" dataKey="realistic" stroke="#3778e6" strokeWidth={2.5} dot={false} isAnimationActive={false}/>
           <Line name="BL Pessimistic" type="linear" dataKey="pessimistic" stroke="#d79b34" strokeWidth={2.5} dot={false} isAnimationActive={false}/>
+          {impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery) && !impactChart.error && <Line name="Sim Realistic" type="linear" dataKey="simulatedRealistic" stroke="#7c3aed" strokeWidth={3} strokeDasharray="7 3" dot={false} connectNulls={false} isAnimationActive={false}/>}
+          {impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery) && !impactChart.error && showAllSimulated && <Line name="Sim Optimistic" type="linear" dataKey="simulatedOptimistic" stroke="#15803d" strokeWidth={2} strokeDasharray="5 5" dot={false} connectNulls={false} isAnimationActive={false}/>}
+          {impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery) && !impactChart.error && showAllSimulated && <Line name="Sim Pessimistic" type="linear" dataKey="simulatedPessimistic" stroke="#b45309" strokeWidth={2} strokeDasharray="5 5" dot={false} connectNulls={false} isAnimationActive={false}/>}
           <Line name="Actual delivered" type="linear" dataKey="actual" stroke="#15213b" strokeWidth={3.5} dot={{r:3.5,fill:'#15213b',strokeWidth:1}} connectNulls={false} isAnimationActive={false}/>
         </LineChart></ResponsiveContainer></div>
-        <div className="chart-note"><span className="info-circle">i</span> The three BL forecasts come from historical productivity and future per-sprint SE/QA capacity. Established BL lines never change with actuals.</div>
+        <div className="chart-note"><span className="info-circle">i</span> The three BL forecasts come from historical productivity and future per-sprint SE/QA capacity. Established BL lines never change with actuals. Dashed simulated lines apply session-only delivery-impact assumptions from the last completed sprint.</div>
       </section>
       </div>
       </section>

@@ -21,7 +21,7 @@ test('5.6.0 capacity-and-chart comparison precedes metrics and sprint history', 
     assertPsp.ok(index>previous, 'Missing or out-of-order: '+marker);
     previous=index;
   }
-  assertPsp.match(source,/gridTemplateColumns:'minmax\(0, 2fr\) minmax\(0, 3fr\)'/);
+  assertPsp.match(source,/gridTemplateColumns:'minmax\(0, 1fr\) minmax\(0, 1fr\)'/);
 });
 
 test('BL forecast and future capacity precede PSP allocation', () => {

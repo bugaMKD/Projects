@@ -9,7 +9,7 @@ test('single shared planning panel contains both 40/60 panes',()=>{
   const c=s.indexOf('className="panel chart-panel psp-chart-pane"',b);
   const d=s.indexOf('aria-label="Capacity impact summary"',c);
   assert.ok(a>=0&&b>a&&c>b&&d>c);
-  assert.match(s,/gridTemplateColumns:'minmax\(0, 2fr\) minmax\(0, 3fr\)'/);
+  assert.match(s,/gridTemplateColumns:'minmax\(0, 1fr\) minmax\(0, 1fr\)'/);
   assert.match(s,/alignItems:'stretch'/);
 });
 test('capacity table stays visible without its own accordion',()=>{

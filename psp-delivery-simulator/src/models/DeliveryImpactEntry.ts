@@ -15,6 +15,12 @@ export interface DeliveryImpactEntry {
   blockedStoryPoints: number | null;
   notes: string;
   externalUrl: string | null;
+  /** Still unresolved, independent of the simulation time window. */
+  isActive: boolean;
+  /** Soft-delete: item stays available in the archive and its audit remains intact. */
+  isDeleted: boolean;
+  /** Explicit inclusion in forecast over the defined impact window. */
+  isAffectingDelivery: boolean;
 }
 export interface ImpactEntryDraft {
   title: string;
@@ -60,6 +66,6 @@ export function parseDeliveryImpactEntry(draft: ImpactEntryDraft, id: string, sc
     id, title, category: draft.category, mechanism: draft.mechanism, start, end,
     deliveryAffectedPercent: draft.mechanism === 'throughput' ? value : null,
     blockedStoryPoints: draft.mechanism === 'blockedScope' ? value : null,
-    notes, externalUrl,
+    notes, externalUrl, isActive: true, isDeleted: false, isAffectingDelivery: true,
   };
 }

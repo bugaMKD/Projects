@@ -6,7 +6,7 @@ const source = readFileSync(resolve(process.cwd(),'src/ReleaseWorkspace.tsx'),'u
 
 test('40/60 split for team capacity and release burn-up',()=>{
   assert.match(source,/className="psp-planning-compare"/);
-  assert.match(source,/gridTemplateColumns:'minmax\(0, 2fr\) minmax\(0, 3fr\)'/);
+  assert.match(source,/gridTemplateColumns:'minmax\(0, 1fr\) minmax\(0, 1fr\)'/);
   const a=source.indexOf('aria-label="BL future team capacity"');
   const b=source.indexOf('className="panel chart-panel psp-chart-pane"');
   assert.ok(a>=0 && b>a);
