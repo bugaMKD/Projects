@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { capacityBuckets } from './mockData';
 import { buildReleaseChartDataset } from './services/releaseChartData';
+import { DeliveryImpactPanel } from './components/DeliveryImpactPanel';
 import type { ReleaseInputs } from './models/ReleaseRecord';
 import type { WorkspaceSession } from './services/ReleaseWorkspaceOperations';
 import { hasUnsavedDraftChanges } from './services/ReleaseWorkspaceOperations';
@@ -307,6 +308,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
     .psp-combined-planning .psp-chart-pane .chart-wrap { min-height: 365px; }
   }
 `}</style>
+      <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} />
       <section className="panel psp-combined-planning" aria-label="Interactive release planning" style={{marginBottom:20}}>
       <div className="psp-planning-compare" style={{display:'grid',gridTemplateColumns:'minmax(0, 2fr) minmax(0, 3fr)',gap:16,alignItems:'stretch',marginBottom:0}}>
       <section className="panel psp-capacity-pane" aria-label="BL future team capacity" style={{marginBottom:20}}>
