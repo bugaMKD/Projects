@@ -39,6 +39,9 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
   const [impactError, setImpactError] = useState<string | null>(null);
   const [navigation, setNavigation] = useState<NavigationState>(INITIAL_NAVIGATION);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [consolidatedWorkspaceOpen, setConsolidatedWorkspaceOpen] = useState(false);
+  const consolidatedDirtyRef = useRef(false);
+  const setConsolidatedDirty = useCallback((value: boolean) => { consolidatedDirtyRef.current = value; }, []);
   const [session, setSession] = useState<WorkspaceSession | null>(null);
   const [epoch, setEpoch] = useState(0);
   const [releases, setReleases] = useState<ReleaseRecord[]>([]);
@@ -68,13 +71,13 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (dirtyRef.current || pendingRef.current) { event.preventDefault(); event.returnValue = ''; }
+      if (dirtyRef.current || consolidatedDirtyRef.current || pendingRef.current) { event.preventDefault(); event.returnValue = ''; }
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, []);
 
-  const acceptLeave = () => !pendingRef.current && (!dirtyRef.current || window.confirm('This release has unsaved changes. Discard them?'));
+  const acceptLeave = () => !pendingRef.current && (!dirtyRef.current && !consolidatedDirtyRef.current || window.confirm('There are unsaved changes. Discard them?'));
   const explain = (caught: unknown) => caught instanceof ReleaseConflictError
     ? `${caught.message} Changes were not confirmed. Refresh and reopen the release before retrying.`
     : caught instanceof Error ? caught.message : 'Cloud operation failed.';
@@ -94,6 +97,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
   const goManagement = () => {
     if (!acceptLeave()) return;
     dirtyRef.current = false;
+    setConsolidatedWorkspaceOpen(false); consolidatedDirtyRef.current = false;
     setNavigation(navigateToManagement);
     runButton(async () => { await refresh(); });
   };
@@ -231,6 +235,8 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
   const goWorkspace = () => {
     if (pendingRef.current || loading) return;
     // An active session is optional: the workspace can first offer release selection.
+    if (!acceptLeave()) return;
+    setConsolidatedWorkspaceOpen(false); consolidatedDirtyRef.current = false;
     setNavigation(value => ({ ...value, tab: 'workspace' }));
   };
 
@@ -272,9 +278,11 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
         {loading && <p role="status">Loading cloud releases…</p>}
         {pending && <p role="status">Cloud operation in progress…</p>}
         {error && <p role="alert" style={{ color: '#b42318' }}>{error}</p>}
-        {!loading && navigation.tab === 'management' && <ReleaseManagement releases={releases} error={error} onRefresh={() => runButton(async () => { await refresh(); })}
+        {!loading && navigation.tab === 'management' && !consolidatedWorkspaceOpen && <ReleaseManagement releases={releases} error={error} onRefresh={() => runButton(async () => { await refresh(); })}
           onNew={newRelease} onOpen={openRelease} onDelete={remove} onDuplicate={duplicate} onExportBackup={downloadBackup} />}
-        {!loading && navigation.tab === 'management' && <ConsolidatedReleaseManagement client={client} releases={releases} />}
+        {!loading && navigation.tab === 'management' && <ConsolidatedReleaseManagement client={client} releases={releases}
+          workspaceOpen={consolidatedWorkspaceOpen} onWorkspaceChange={setConsolidatedWorkspaceOpen}
+          onDirtyChange={setConsolidatedDirty} />}
         {!loading && navigation.tab === 'workspace' && !session && <section className="psp-workspace-picker" aria-label="Choose release for Workspace">
           <h2>Choose a release</h2>
           <p>Select a saved release to open its Workspace. No release is selected automatically.</p>

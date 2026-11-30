@@ -23,7 +23,8 @@ test('no direct client writes; only transactional authenticated RPCs', () => {
 });
 test('management is additive; only saved references', () => {
   assert.match(ui,/Consolidated Release Management/);
-  assert.match(ui,/Open \/ Edit/);
+  assert.match(ui, /Delivery Overview/);
+  assert.match(ui, /Configuration/);
   assert.match(ui,/Create Consolidated Release/);
   assert.match(ui,/Save Consolidated Release/);
   assert.doesNotMatch(ui,/buildReleaseChartDataset|establishBaseline|replaceReleaseActuals/);
