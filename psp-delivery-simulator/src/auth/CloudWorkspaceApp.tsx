@@ -10,6 +10,7 @@ import { historicalMock } from '../mockData';
 import { getInitialDraftBaselineConfig } from '../data/originalReleaseDataset';
 import { DEFAULT_SPRINT_CAPACITY_MEMBERS } from '../models/DraftSprintCapacityInput';
 import { ReleaseManagement } from '../components/ReleaseManagement';
+import { ConsolidatedReleaseManagement } from '../components/ConsolidatedReleaseManagement';
 import ReleaseWorkspace from '../ReleaseWorkspace';
 import { INITIAL_NAVIGATION, navigateToManagement, navigateToNewRelease, navigateToSavedRelease, reconcileDeletedRelease, type NavigationState } from '../navigation/ReleaseNavigation';
 import { duplicateReleaseToNewSession } from '../services/DuplicateRelease';
@@ -273,6 +274,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
         {error && <p role="alert" style={{ color: '#b42318' }}>{error}</p>}
         {!loading && navigation.tab === 'management' && <ReleaseManagement releases={releases} error={error} onRefresh={() => runButton(async () => { await refresh(); })}
           onNew={newRelease} onOpen={openRelease} onDelete={remove} onDuplicate={duplicate} onExportBackup={downloadBackup} />}
+        {!loading && navigation.tab === 'management' && <ConsolidatedReleaseManagement client={client} releases={releases} />}
         {!loading && navigation.tab === 'workspace' && !session && <section className="psp-workspace-picker" aria-label="Choose release for Workspace">
           <h2>Choose a release</h2>
           <p>Select a saved release to open its Workspace. No release is selected automatically.</p>
