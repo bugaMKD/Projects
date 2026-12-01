@@ -31,7 +31,7 @@ const stamp = (value: string) => new Date(value).toLocaleString();
 /** Local preview by default; cloud mode uses a server-confirmed, controlled register. */
 const EMPTY_REGISTER = emptyImpactRegister();
 export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMode = false,
-  remoteRegister = null, onCommit, remotePending = false, remoteError = null }: {
+  remoteRegister = null, onCommit, remotePending = false, remoteError = null, protectedEntryIds = [] }: {
   scopeStoryPoints: number;
   onEntriesChange?: (entries: DeliveryImpactEntry[]) => void;
   cloudMode?: boolean;
@@ -39,10 +39,13 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
   onCommit?: (before: ImpactRegister, after: ImpactRegister) => Promise<ImpactRegister>;
   remotePending?: boolean;
   remoteError?: string | null;
+  /** Group-linked impacts are managed via the consolidated shared editor. */
+  protectedEntryIds?: readonly string[];
 }) {
   const [localRegister, setLocalRegister] = useState<ImpactRegister>(emptyImpactRegister);
   const register = cloudMode ? (remoteRegister ?? EMPTY_REGISTER) : localRegister;
   const entries = register.entries as DeliveryImpactEntry[];
+  const isProtected = (id: string) => protectedEntryIds.includes(id);
   useEffect(() => { onEntriesChange?.(entries); }, [entries, onEntriesChange]);
 
   const [form, setForm] = useState<ImpactEntryDraft>(emptyDraft);
@@ -97,6 +100,10 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
     setHistoryId(null); setError(null); setExpanded(true);
   };
   const save = () => {
+    if (editingId && isProtected(editingId)) {
+      setError('Shared Delivery Impact — Read Only. Use the Consolidated Workspace shared editor.');
+      return;
+    }
     void change((old, at, auditId) => formMode === 'edit' && editingId
       ? updateImpact(old, editingId, form, scopeStoryPoints,
         { isActive: editingActive, isAffectingDelivery: editingAffecting }, actor, at, auditId)
@@ -134,6 +141,12 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
     </p>}
     {remoteError && <p role="alert" style={{fontSize:12,color:'#b42318'}}>{remoteError}</p>}
     {cloudMode && remoteRegister !== null && <p style={{...mutedStyle, marginTop:5}}>Saved to Supabase after each confirmed change.</p>}
+    {entries.some(e => isProtected(e.id)) && <p role="note" style={{marginTop:12,padding:12,
+      background:'#f1f5f9',border:'1px solid #cbd5e1',borderRadius:8,fontSize:13,color:'#334155'}}>
+      <strong>Shared Delivery Impact — Read Only.</strong> Shared impacts affect multiple releases and cannot be
+      changed here. To edit, resolve, archive, restore, or change forecast inclusion, open the
+      Consolidated Workspace → Delivery Impacts → Shared Delivery Impacts. Other individual impacts remain editable.
+    </p>}
     {expanded && <div style={{ marginTop:14 }}>
       <style>{`.psp-impact-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; } .psp-impact-row { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:10px; } .psp-impact-actions { display:flex; gap:6px; flex-wrap:wrap; } .psp-impact-audit-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:8px; }`}</style>
       {formMode !== 'closed' && <div aria-label={formMode === 'edit' ? 'Edit Delivery Impact' : 'Add Delivery Impact'}
@@ -194,23 +207,24 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
                 </span>
               </div>
               <p style={{ ...mutedStyle, marginTop:5 }}>{categoryLabel(entry.category)} · {impactLabel(entry)} · after S{entry.start} to S{entry.end}</p>
+              {isProtected(entry.id) && <p style={{...mutedStyle,marginTop:5}}>Shared impact · managed from Consolidated Workspace</p>}
               <label style={{ display:'inline-flex',gap:6,alignItems:'center',marginTop:7,fontSize:12,color:'#334155',cursor:'pointer' }}>
-                <input type="checkbox" aria-label={`Include ${entry.title} in forecast`} disabled={locked} checked={entry.isAffectingDelivery}
+                <input type="checkbox" aria-label={`Include ${entry.title} in forecast`} disabled={locked || isProtected(entry.id)} checked={entry.isAffectingDelivery}
                   onChange={e => { void change((old,at,auditId) => setImpactFlags(old,entry.id,{isAffectingDelivery:e.target.checked},actor,at,auditId)); }}/>
                 Included in forecast
               </label>
               {entry.externalUrl && <div style={{ marginTop:4 }}><a href={entry.externalUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize:12 }}>Open external item</a></div>}
             </div>
             <div className="psp-impact-actions">
-              <button type="button" disabled={locked} onClick={() => edit(entry)} style={buttonStyle}>Edit</button>
+              <button type="button" disabled={locked || isProtected(entry.id)} onClick={() => edit(entry)} style={buttonStyle}>Edit</button>
               <button type="button" aria-expanded={historyId === entry.id} onClick={() => showHistory(entry.id)} style={buttonStyle}>History</button>
               <details style={{ position:'relative' }}>
                 <summary aria-label={`More actions for ${entry.title}`} style={{ ...buttonStyle, listStyle:'none',userSelect:'none' }}>More ▾</summary>
                 <div style={{ display:'grid', gap:5, padding:8, marginTop:5, border:'1px solid #cbd5e1', background:'#fff', borderRadius:7, position:'absolute', right:0, top:'100%', zIndex:5, minWidth:150, boxShadow:'0 6px 18px #0f172a15' }}>
-                  <button type="button" style={buttonStyle} disabled={locked} onClick={() => { void change((old,at,auditId) => setImpactFlags(old,entry.id,{isActive:!entry.isActive},actor,at,auditId)); }}>
+                  <button type="button" style={buttonStyle} disabled={locked || isProtected(entry.id)} onClick={() => { void change((old,at,auditId) => setImpactFlags(old,entry.id,{isActive:!entry.isActive},actor,at,auditId)); }}>
                     Mark {entry.isActive ? 'resolved' : 'unresolved'}
                   </button>
-                  <button type="button" aria-label={`Remove impact ${entry.title}`} disabled={locked} style={{ ...buttonStyle,color:'#b42318' }} onClick={() => {
+                  <button type="button" aria-label={`Remove impact ${entry.title}`} disabled={locked || isProtected(entry.id)} style={{ ...buttonStyle,color:'#b42318' }} onClick={() => {
                     if (window.confirm(`Archive "${entry.title}"? Its audit history will be retained.`)) {
                       void change((old,at,auditId) => softDeleteImpact(old,entry.id,actor,at,auditId)).then(saved => {
                         if (saved) { if (editingId === entry.id) resetForm(); if (historyId === entry.id) setHistoryId(null); }
@@ -235,7 +249,7 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
             <div key={entry.id} className="psp-impact-row" style={{ padding:10,border:'1px solid #e2e8f0',borderRadius:8,alignItems:'center' }}>
               <div><strong style={{fontSize:13}}>{entry.title}</strong><p style={mutedStyle}>Archived · {categoryLabel(entry.category)}</p></div>
               <div className="psp-impact-actions">
-                <button type="button" aria-label={`Unarchive impact ${entry.title}`} disabled={locked} style={buttonStyle}
+                <button type="button" aria-label={`Unarchive impact ${entry.title}`} disabled={locked || isProtected(entry.id)} style={buttonStyle}
                   onClick={() => { void change((old,at,auditId) => restoreImpact(old,entry.id,actor,at,auditId)).then(saved => {
                     if (saved && historyId === entry.id) setHistoryId(null);
                   }); }}>Unarchive</button>

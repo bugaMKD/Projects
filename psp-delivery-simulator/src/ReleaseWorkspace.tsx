@@ -49,10 +49,11 @@ export interface ReleaseWorkspaceProps {
   impactRegister?: ImpactRegister | null;
   impactPending?: boolean;
   impactError?: string | null;
+  protectedImpactIds?: readonly string[];
   onImpactCommit?: (before: ImpactRegister, after: ImpactRegister) => Promise<ImpactRegister>;
 }
 
-export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBaseline, onDirtyChange, onRecordSprint, onSaveActualChanges, impactCloudMode, impactRegister, impactPending, impactError, onImpactCommit }: ReleaseWorkspaceProps) {
+export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBaseline, onDirtyChange, onRecordSprint, onSaveActualChanges, impactCloudMode, impactRegister, impactPending, impactError, protectedImpactIds = [], onImpactCommit }: ReleaseWorkspaceProps) {
   const initial = session.committed;
   const savedResults = getSprintResults(session.saved);
   const savedActuals = session.saved.completedSprintPoints;
@@ -383,7 +384,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
       </section>
       <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} onEntriesChange={setImpactEntries}
         cloudMode={impactCloudMode} remoteRegister={impactRegister} remotePending={impactPending}
-        remoteError={impactError} onCommit={onImpactCommit} />
+        remoteError={impactError} protectedEntryIds={protectedImpactIds} onCommit={onImpactCommit} />
       <section className="panel chart-panel psp-chart-pane" style={{gridColumn:'1 / -1'}}><SectionHeading eyebrow={established ? '01 / Established BL vs reality' : '01 / Draft BL vs reality'} title="Release burn-up" description="All three BL lines begin at Start. After establishment the BL lines are fixed; actual delivery remains separate." />
         {impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery) && <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',margin:'10px 0',fontSize:12}}>
           <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showAllSimulated} onChange={e => setShowAllSimulated(e.target.checked)}/> Show simulated optimistic and pessimistic</label>

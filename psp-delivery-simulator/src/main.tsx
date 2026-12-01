@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { AuthPreview } from './auth/AuthPreview';
 import './styles.css';
+import './pspButtonStates.css';
 
 // PSP v2: authenticated cloud workspace is the default entry point.
 // The previous localStorage workspace and auth diagnostic view are available

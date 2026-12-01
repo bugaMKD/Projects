@@ -4,11 +4,12 @@ import type { ReleaseRecord } from '../models/ReleaseRecord';
 import type { ConsolidatedRelease } from '../models/ConsolidatedRelease';
 import { SupabaseConsolidatedReleaseRepository } from '../repositories/SupabaseConsolidatedReleaseRepository';
 import { ConsolidatedReleaseWorkspace } from './ConsolidatedReleaseWorkspace';
+import { ConsolidatedDeliveryImpacts } from './ConsolidatedDeliveryImpacts';
 
 const card: React.CSSProperties = { border: '1px solid #dbe3ee', borderRadius: 12, background: '#fff', padding: 18 };
 const button: React.CSSProperties = { border: '1px solid #b8c6d8', borderRadius: 8, padding: '9px 13px', background: '#fff', color: '#23364f', cursor: 'pointer', font: 'inherit' };
 
-type Tab = 'overview' | 'configuration';
+type Tab = 'overview' | 'configuration' | 'impacts';
 
 /** Consolidated releases have a dedicated page; individual release data remains independently owned. */
 export function ConsolidatedReleaseManagement({ client, releases, workspaceOpen, onWorkspaceChange, onDirtyChange }: {
@@ -113,11 +114,14 @@ export function ConsolidatedReleaseManagement({ client, releases, workspaceOpen,
           onClick={() => selectTab('overview')} style={{...button,background:tab === 'overview' ? '#eef4ff' : '#fff',fontWeight:tab === 'overview' ? 700 : 400}}>Delivery Overview</button>
         <button type="button" disabled={busy} aria-current={tab === 'configuration' ? 'page' : undefined}
           onClick={() => selectTab('configuration')} style={{...button,background:tab === 'configuration' ? '#eef4ff' : '#fff',fontWeight:tab === 'configuration' ? 700 : 400}}>Configuration</button>
+        <button type="button" disabled={isCreating || busy} aria-current={tab === 'impacts' ? 'page' : undefined}
+          onClick={() => selectTab('impacts')} style={{...button,background:tab === 'impacts' ? '#eef4ff' : '#fff',fontWeight:tab === 'impacts' ? 700 : 400}}>Delivery Impacts</button>
       </nav>
       {loading && <p role="status">Loading consolidated release…</p>}
       {error && <p role="alert" style={{color:'#b42318'}}>{error}</p>}
       {!isCreating && !active && !loading && <div role="alert" style={card}>This consolidated release is no longer available. Return to Release Management.</div>}
       {tab === 'overview' && active && <ConsolidatedReleaseWorkspace key={`${active.id}:${active.revision}`} client={client} consolidated={active} onClose={back} embedded />}
+      {tab === 'impacts' && active && <ConsolidatedDeliveryImpacts key={`${active.id}:${active.revision}`} client={client} consolidated={active} />}
       {tab === 'configuration' && (isCreating || active) && <section aria-label="Consolidated Release Configuration" style={{...card,display:'grid',gap:14}}>
         <div><h2 style={{margin:'0 0 4px'}}>{isCreating ? 'Create Consolidated Release' : 'Edit Consolidated Release'}</h2>
           <p style={{margin:0,color:'#617188',fontSize:13}}>Individual releases retain their scope, baselines, actuals and ownership.</p></div>

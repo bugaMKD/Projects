@@ -37,6 +37,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
   const impactRepository = useMemo(() => new SupabaseDeliveryImpactRepository(client), [client, userId]);
   const [impactRegister, setImpactRegister] = useState<ImpactRegister | null>(null);
   const [impactError, setImpactError] = useState<string | null>(null);
+  const [protectedImpactIds, setProtectedImpactIds] = useState<string[]>([]);
   const [navigation, setNavigation] = useState<NavigationState>(INITIAL_NAVIGATION);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [consolidatedWorkspaceOpen, setConsolidatedWorkspaceOpen] = useState(false);
@@ -108,7 +109,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
       historical: { ...historicalMock },
       sprintMembers: DEFAULT_SPRINT_CAPACITY_MEMBERS.map(item => ({ ...item })),
     };
-    setImpactRegister(null); setImpactError(null);
+    setImpactRegister(null); setImpactError(null); setProtectedImpactIds([]);
     setSession(newWorkspaceSession(crypto.randomUUID(), new Date().toISOString(), inputs));
     setEpoch(value => value + 1);
     dirtyRef.current = true;
@@ -121,6 +122,9 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
       if (!record) throw new Error('Release not found. Refresh the cloud release list.');
       // Validate and load audit history before presenting an editable cloud release.
       const impacts = await impactRepository.load(id);
+      // Fail closed: if shared ownership cannot be checked, do not enable editing.
+      const protectedIds = await impactRepository.findSharedImpactIds(id, impacts.entries.map(entry => entry.id));
+      setProtectedImpactIds(protectedIds);
       setImpactRegister(impacts); setImpactError(null);
       setSession({ saved: record, committed: structuredClone(record.draft), persisted: true });
       setEpoch(value => value + 1);
@@ -133,7 +137,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     runButton(async () => {
       const record = await repository.getRelease(id);
       if (!record) throw new Error('Source release not found. Refresh.');
-      setImpactRegister(null); setImpactError(null);
+      setImpactRegister(null); setImpactError(null); setProtectedImpactIds([]);
       setSession(duplicateReleaseToNewSession(record, crypto.randomUUID(), new Date().toISOString()));
       setEpoch(value => value + 1);
       dirtyRef.current = true;
@@ -147,7 +151,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     runButton(async () => {
       await repository.deleteRelease(id);
       setNavigation(current => reconcileDeletedRelease(current, id));
-      if (session?.saved.id === id) { setSession(null); setImpactRegister(null); setImpactError(null); dirtyRef.current = false; }
+      if (session?.saved.id === id) { setSession(null); setImpactRegister(null); setImpactError(null); setProtectedImpactIds([]); dirtyRef.current = false; }
       await refresh();
     });
   };
@@ -181,9 +185,13 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     if (!session.persisted) {
       // A newly saved release is now eligible for delivery-impact writes.
       // A failure to read impacts must NOT be reported as failure to save the release.
-      try { setImpactRegister(await impactRepository.load(next.id)); setImpactError(null); }
+      try {
+        const impacts = await impactRepository.load(next.id);
+        setProtectedImpactIds(await impactRepository.findSharedImpactIds(next.id, impacts.entries.map(entry => entry.id)));
+        setImpactRegister(impacts); setImpactError(null);
+      }
       catch (caught) {
-        setImpactRegister(null);
+        setImpactRegister(null); setProtectedImpactIds([]);
         setImpactError(caught instanceof Error ? `Release saved, but impacts could not load: ${caught.message}. Reopen release to retry.` : 'Release saved, but impact load failed. Reopen release.');
       }
     }
@@ -302,7 +310,8 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
           onSaveDraft={saveDraft} onEstablishBaseline={establish} onRecordSprint={recordSprint}
           onSaveActualChanges={correctSprint} onDirtyChange={value => { dirtyRef.current = value; }}
           impactCloudMode impactRegister={impactRegister} impactPending={pending}
-          impactError={impactError} onImpactCommit={commitImpact} />}
+          impactError={impactError} protectedImpactIds={protectedImpactIds}
+          onImpactCommit={commitImpact} />}
       </div>
     </section>
   </main>;

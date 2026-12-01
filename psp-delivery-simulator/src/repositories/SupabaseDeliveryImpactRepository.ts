@@ -62,6 +62,33 @@ export class SupabaseDeliveryImpactRepository {
     return data.user.id;
   }
 
+  /** A shared ID occurs in more than one source register. The shared- prefix
+   * also protects a partially-created group if a later source write failed.
+   * RLS restricts this lookup to releases belonging to the signed-in owner.
+   */
+  async findSharedImpactIds(releaseId: string, ids: readonly string[]): Promise<string[]> {
+    const owner = await this.owner();
+    if (!releaseId.trim()) throw new Error('Release ID is required.');
+    if (ids.length === 0) return [];
+    const unique = [...new Set(ids)];
+    const rows: { release_id: string; impact_id: string }[] = [];
+    // Keep .in queries within a practical PostgREST size limit.
+    for (let i = 0; i < unique.length; i += 100) {
+      const { data, error } = await this.client.from('psp_delivery_impacts')
+        .select('release_id,impact_id').eq('owner_id', owner).in('impact_id', unique.slice(i, i + 100));
+      if (error) throw new Error(`Cannot verify shared-impact ownership: ${error.message}`);
+      rows.push(...(data ?? []));
+    }
+    const releasesByImpact = new Map<string, Set<string>>();
+    for (const row of rows) {
+      const seen = releasesByImpact.get(row.impact_id) ?? new Set<string>();
+      seen.add(row.release_id);
+      releasesByImpact.set(row.impact_id, seen);
+    }
+    return unique.filter(id => id.startsWith('shared-') ||
+      (releasesByImpact.get(id)?.size ?? 0) > 1);
+  }
+
   async load(releaseId: string): Promise<ImpactRegister> {
     const owner = await this.owner();
     if (!releaseId.trim()) throw new Error('Release ID is required.');
@@ -109,13 +136,17 @@ export class SupabaseDeliveryImpactRepository {
   }
 
   /** Persist exactly one previously validated domain command, with one new audit snapshot. */
-  async apply(releaseId: string, before: ImpactRegister, after: ImpactRegister): Promise<ImpactRegister> {
+  async apply(releaseId: string, before: ImpactRegister, after: ImpactRegister,
+    options: { sharedOperation?: boolean } = {}): Promise<ImpactRegister> {
     await this.owner();
     if (this.loadedRelease !== releaseId) throw new Error('Load the delivery-impact register before editing.');
     if (after.audit.length !== before.audit.length + 1) throw new Error('Expected exactly one new audit entry.');
     if (before.audit.some((entry, i) => entry.id !== after.audit[i]?.id)) throw new Error('Past audit history cannot change.');
     const event = after.audit[after.audit.length - 1];
     const entry = after.entries.find(item => item.id === event.impactId);
+    if (!options.sharedOperation && (await this.findSharedImpactIds(releaseId, [event.impactId])).includes(event.impactId)) {
+      throw new Error('Shared Delivery Impact — Read Only. This impact affects multiple releases and must be managed from the Consolidated Workspace → Delivery Impacts → Shared Delivery Impacts.');
+    }
     if (!entry || JSON.stringify(event.snapshot) !== JSON.stringify(entry)) {
       throw new Error('New audit snapshot must match the updated impact.');
     }

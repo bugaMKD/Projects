@@ -1,0 +1,51 @@
+/* PSP v3.0.0 / Iteration 6.2 — global button affordances.
+   Loaded from main.tsx, after styles.css. No behavior changes. */
+
+/* Enabled actions should have a pointer without overriding their color or layout. */
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+/* Primary and secondary buttons already define their own fills; use only a
+   subtle hover change to avoid overwriting component-specific design. */
+@media (hover: hover) {
+  button:not(:disabled):hover {
+    filter: brightness(0.96);
+  }
+}
+
+/* Disabled controls must look unavailable even when a component specifies
+   background, text, or cursor inline. Keep sidebar's dark styling distinct. */
+button:disabled {
+  cursor: not-allowed !important;
+  opacity: 0.52 !important;
+  box-shadow: none !important;
+  filter: grayscale(60%) !important;
+}
+
+/* Neutral, non-actionable look for standard content-area buttons. */
+button:disabled:not(.psp-sidebar__item):not(.psp-sidebar__signout):not(.psp-sidebar__toggle) {
+  background-color: #e8edf3 !important;
+  border-color: #d4dce6 !important;
+  color: #66758a !important;
+}
+
+/* Dark sidebar controls keep their existing color scheme. */
+.psp-sidebar button:disabled {
+  background-color: transparent !important;
+  color: #a6b4cc !important;
+}
+
+/* Distinguishable keyboard focus, independent of hover. */
+button:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+.psp-sidebar button:focus-visible {
+  outline-color: #93c5fd;
+}
+
+/* No motion for users who prefer reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none !important; }
+}
