@@ -41,6 +41,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
   const [navigation, setNavigation] = useState<NavigationState>(INITIAL_NAVIGATION);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [consolidatedWorkspaceOpen, setConsolidatedWorkspaceOpen] = useState(false);
+  const [managementTab, setManagementTab] = useState<'individual' | 'consolidated'>('individual');
   const consolidatedDirtyRef = useRef(false);
   const setConsolidatedDirty = useCallback((value: boolean) => { consolidatedDirtyRef.current = value; }, []);
   const [session, setSession] = useState<WorkspaceSession | null>(null);
@@ -265,13 +266,13 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
         {sidebarOpen && <span className="psp-sidebar__identity"><strong>Signed in</strong><small>{userEmail || 'Authenticated user'}</small></span>}
       </div>
       <nav className="psp-sidebar__nav" aria-label="Workspace sections">
-        <button type="button" className={`psp-sidebar__item ${navigation.tab === 'management' ? 'psp-sidebar__item--active' : ''}`}
-          aria-current={navigation.tab === 'management' ? 'page' : undefined} title="Release Management" disabled={pending || loading}
+        <button type="button" className={`psp-sidebar__item ${navigation.tab === 'management' && !consolidatedWorkspaceOpen ? 'psp-sidebar__item--active' : ''}`}
+          aria-current={navigation.tab === 'management' && !consolidatedWorkspaceOpen ? 'page' : undefined} title="Release Management" disabled={pending || loading}
           onClick={goManagement}>
           <span className="psp-sidebar__item-icon" aria-hidden="true">▤</span>{sidebarOpen && <span>Release Management</span>}
         </button>
-        <button type="button" className={`psp-sidebar__item ${navigation.tab === 'workspace' ? 'psp-sidebar__item--active' : ''}`}
-          aria-current={navigation.tab === 'workspace' ? 'page' : undefined} title="Workspace"
+        <button type="button" className={`psp-sidebar__item ${navigation.tab === 'workspace' || consolidatedWorkspaceOpen ? 'psp-sidebar__item--active' : ''}`}
+          aria-current={navigation.tab === 'workspace' || consolidatedWorkspaceOpen ? 'page' : undefined} title="Workspace"
           disabled={pending || loading} onClick={goWorkspace}>
           <span className="psp-sidebar__item-icon" aria-hidden="true">▦</span>{sidebarOpen && <span>Workspace</span>}
         </button>
@@ -286,11 +287,32 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
         {loading && <p role="status">Loading cloud releases…</p>}
         {pending && <p role="status">Cloud operation in progress…</p>}
         {error && <p role="alert" style={{ color: '#b42318' }}>{error}</p>}
-        {!loading && navigation.tab === 'management' && !consolidatedWorkspaceOpen && <ReleaseManagement releases={releases} error={error} onRefresh={() => runButton(async () => { await refresh(); })}
-          onNew={newRelease} onOpen={openRelease} onDelete={remove} onDuplicate={duplicate} onExportBackup={downloadBackup} />}
-        {!loading && navigation.tab === 'management' && <ConsolidatedReleaseManagement client={client} releases={releases}
+        {!loading && navigation.tab === 'management' && !consolidatedWorkspaceOpen &&
+          <div className="psp-release-management-tabs" style={{display:'grid',gap:12,marginBottom:16}}>
+            <div><h1 style={{margin:'0 0 4px'}}>Release Management</h1>
+              <p style={{margin:'0',color:'#617188',fontSize:13}}>Manage individual and consolidated releases.</p></div>
+            <div role="tablist" aria-label="Release types" style={{display:'flex',flexWrap:'wrap',gap:8,borderBottom:'1px solid #dbe3ee',paddingBottom:10}}>
+              <button type="button" role="tab" aria-selected={managementTab === 'individual'}
+                aria-controls="psp-individual-release-list" onClick={() => setManagementTab('individual')}
+                style={{padding:'10px 14px',border:'1px solid #b8c6d8',borderRadius:8,
+                  background:managementTab === 'individual' ? '#eef4ff' : '#fff',
+                  fontWeight:managementTab === 'individual' ? 700 : 500,cursor:'pointer',color:'#23364f'}}>
+                Individual Releases
+              </button>
+              <button type="button" role="tab" aria-selected={managementTab === 'consolidated'}
+                aria-controls="psp-consolidated-release-list" onClick={() => setManagementTab('consolidated')}
+                style={{padding:'10px 14px',border:'1px solid #b8c6d8',borderRadius:8,
+                  background:managementTab === 'consolidated' ? '#eef4ff' : '#fff',
+                  fontWeight:managementTab === 'consolidated' ? 700 : 500,cursor:'pointer',color:'#23364f'}}>
+                Consolidated Releases
+              </button>
+            </div>
+          </div>}
+        {!loading && navigation.tab === 'management' && !consolidatedWorkspaceOpen && managementTab === 'individual' && <div id="psp-individual-release-list" role="tabpanel"><ReleaseManagement releases={releases} error={error} onRefresh={() => runButton(async () => { await refresh(); })}
+          onNew={newRelease} onOpen={openRelease} onDelete={remove} onDuplicate={duplicate} onExportBackup={downloadBackup} hideTitle /></div>}
+        {!loading && navigation.tab === 'management' && (consolidatedWorkspaceOpen || managementTab === 'consolidated') && <div id="psp-consolidated-release-list" role={consolidatedWorkspaceOpen ? undefined : 'tabpanel'}><ConsolidatedReleaseManagement client={client} releases={releases}
           workspaceOpen={consolidatedWorkspaceOpen} onWorkspaceChange={setConsolidatedWorkspaceOpen}
-          onDirtyChange={setConsolidatedDirty} />}
+          onDirtyChange={setConsolidatedDirty} /></div>}
         {!loading && navigation.tab === 'workspace' && !session && <section className="psp-workspace-picker" aria-label="Choose release for Workspace">
           <h2>Choose a release</h2>
           <p>Select a saved release to open its Workspace. No release is selected automatically.</p>

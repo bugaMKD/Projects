@@ -10,15 +10,16 @@ export interface ReleaseManagementProps {
   onDelete: (id: string) => void;
   onDuplicate: (id: string) => void;
   onExportBackup: () => void;
+  hideTitle?: boolean;
 }
 
 const card: React.CSSProperties = { border: '1px solid #dbe3ee', borderRadius: 12, padding: 18, background: '#fff' };
 const button: React.CSSProperties = { border: '1px solid #b8c6d8', borderRadius: 8, padding: '9px 14px', font: 'inherit', cursor: 'pointer', background: '#fff', color: '#23364f' };
 
-export function ReleaseManagement({ releases, error, onRefresh, onNew, onOpen, onDelete, onDuplicate, onExportBackup }: ReleaseManagementProps) {
+export function ReleaseManagement({ releases, error, onRefresh, onNew, onOpen, onDelete, onDuplicate, onExportBackup, hideTitle = false }: ReleaseManagementProps) {
   return <section aria-label="Release Management" style={{ display: 'grid', gap: 16 }}>
     <div style={{ display: 'flex', gap: 12, justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
-      <div><h1 style={{ marginBottom: 4 }}>Release Management</h1><p style={{ marginTop: 0, color: '#617188' }}>Saved releases and baseline forecasts</p></div>
+      {!hideTitle && <div><h1 style={{ marginBottom: 4 }}>Release Management</h1><p style={{ marginTop: 0, color: '#617188' }}>Saved releases and baseline forecasts</p></div>}
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         <button type="button" onClick={onExportBackup} disabled={!!error} style={button}>Download PSP Backup</button>
         <button type="button" onClick={onNew} style={{ ...button, background: '#2767cf', color: '#fff', borderColor: '#2767cf' }}>+ New Release</button>

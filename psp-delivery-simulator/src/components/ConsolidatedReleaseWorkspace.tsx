@@ -23,6 +23,7 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showScenarios, setShowScenarios] = useState(false);
+  const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart');
 
   const load = useCallback(async (isActive: () => boolean) => {
     setLoading(true);
@@ -91,6 +92,12 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
       </div>
       <div style={{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}}>
         <h3 style={{margin:0}}>Combined burn-up</h3>
+        <div role="group" aria-label="Delivery outlook view" style={{display:'inline-flex',gap:4,border:'1px solid #b8c6d8',borderRadius:9,padding:3}}>
+          <button type="button" aria-pressed={viewMode === 'chart'} onClick={() => setViewMode('chart')}
+            style={{...button,background:viewMode === 'chart' ? '#2767cf' : '#fff',color:viewMode === 'chart' ? '#fff' : '#23364f',borderColor:viewMode === 'chart' ? '#2767cf' : 'transparent'}}>Chart View</button>
+          <button type="button" aria-pressed={viewMode === 'table'} onClick={() => setViewMode('table')}
+            style={{...button,background:viewMode === 'table' ? '#2767cf' : '#fff',color:viewMode === 'table' ? '#fff' : '#23364f',borderColor:viewMode === 'table' ? '#2767cf' : 'transparent'}}>Table View</button>
+        </div>
         <label style={{display:'flex',gap:6,alignItems:'center',fontSize:12}}>
           <input type="checkbox" checked={showScenarios} onChange={event => setShowScenarios(event.target.checked)} />
           Show optimistic and pessimistic lines
@@ -98,7 +105,7 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
       </div>
       {dataset.simulationError && <p role="alert" style={{color:'#b42318'}}>Simulation unavailable: {dataset.simulationError}</p>}
       {displaySimulation && <p style={{margin:0,fontSize:13}}>Simulated realistic completion: <strong>{sprint(dataset.simulatedCompletionSprints?.realistic ?? null)}</strong></p>}
-      <div role="img" aria-label="Consolidated delivery burn-up chart" style={{height:390,minWidth:0}}>
+      {viewMode === 'chart' ? <div role="img" aria-label="Consolidated delivery burn-up chart" style={{height:390,minWidth:0}}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chart} margin={{top:16,right:16,bottom:15,left:0}}>
             <CartesianGrid stroke="#e8edf4" strokeDasharray="3 5" vertical={false}/>
@@ -115,7 +122,24 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
             {displaySimulation && showScenarios && <Line name="Sim Pessimistic" dataKey="simulatedPessimistic" stroke="#b45309" strokeDasharray="5 5" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
           </LineChart>
         </ResponsiveContainer>
-      </div>
+      </div> : <div style={{overflowX:'auto',maxHeight:480,overflowY:'auto',border:'1px solid #dbe3ee',borderRadius:10}} role="region" aria-label="Consolidated delivery table" tabIndex={0}>
+        <table style={{width:'100%',borderCollapse:'separate',borderSpacing:0,textAlign:'right',fontSize:13,fontVariantNumeric:'tabular-nums'}}>
+          <thead><tr>
+            {([['sprint','Sprint'],['scope','Scope (SP)'],['actual','Actual (SP)'],['realistic','BL Realistic'],
+              ...(showScenarios ? [['optimistic','BL Optimistic'],['pessimistic','BL Pessimistic']] : []),
+              ...(displaySimulation ? [['simulatedRealistic','Sim Realistic']] : []),
+              ...(displaySimulation && showScenarios ? [['simulatedOptimistic','Sim Optimistic'],['simulatedPessimistic','Sim Pessimistic']] : [])
+            ] as [string,string][]).map(([key,label]) => <th key={key} scope="col" style={{position:'sticky',top:0,zIndex:1,background:'#f4f7fb',padding:'10px 12px',whiteSpace:'nowrap',borderBottom:'1px solid #cbd5e1',textAlign:key === 'sprint' ? 'left' : 'right'}}>{label}</th>)}
+          </tr></thead>
+          <tbody>{chart.map(point => <tr key={point.sprintNumber}>
+            {([['sprint',point.sprint],['scope',point.scope],['actual',point.actual],['realistic',point.realistic],
+              ...(showScenarios ? [['optimistic',point.optimistic],['pessimistic',point.pessimistic]] : []),
+              ...(displaySimulation ? [['simulatedRealistic',point.simulatedRealistic]] : []),
+              ...(displaySimulation && showScenarios ? [['simulatedOptimistic',point.simulatedOptimistic],['simulatedPessimistic',point.simulatedPessimistic]] : [])
+            ] as [string,string | number | null][]).map(([key,value]) => <td key={key} style={{padding:'9px 12px',whiteSpace:'nowrap',borderBottom:'1px solid #e8edf4',textAlign:key === 'sprint' ? 'left' : 'right',fontWeight:key === 'sprint' ? 600 : 400}}>{typeof value === 'number' ? num(value) : value ?? '—'}</td>)}
+          </tr>)}</tbody>
+        </table>
+      </div>}
       <p style={{margin:0,fontSize:12,color:'#64748b'}}>Arithmetic roll-up of independent team forecasts. SP are not normalized between teams. Sources must maintain aligned sprints and nonoverlapping scope.</p>
       <h3 style={{margin:'8px 0 0'}}>Individual release breakdown</h3>
       <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse',textAlign:'left',fontSize:13}}>

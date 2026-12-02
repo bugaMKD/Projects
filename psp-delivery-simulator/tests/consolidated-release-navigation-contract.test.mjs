@@ -5,7 +5,9 @@ const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
 const management = read('../src/components/ConsolidatedReleaseManagement.tsx');
 const cloud = read('../src/auth/CloudWorkspaceApp.tsx');
 test('individual Release Management is hidden for a consolidated page without changing individual release logic', () => {
-  assert.match(cloud, /!consolidatedWorkspaceOpen && <ReleaseManagement/);
+  assert.match(cloud, /!consolidatedWorkspaceOpen/);
+  assert.match(cloud, /managementTab === 'individual'/);
+  assert.match(cloud, /<ReleaseManagement/);
   assert.match(cloud, /workspaceOpen=\{consolidatedWorkspaceOpen\}/);
   assert.match(cloud, /setConsolidatedWorkspaceOpen\(false\)/);
 });
