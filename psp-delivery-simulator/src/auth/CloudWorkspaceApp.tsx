@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../pspSidebar.css';
+import { identifyEnvironment } from '../services/EnvironmentIdentification';
 import '../pspWorkspacePicker.css';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ReleaseInputs, ReleaseRecord } from '../models/ReleaseRecord';
@@ -30,6 +31,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
   onSignOut?: () => void;
   signingOut?: boolean;
 }) {
+  const environment = identifyEnvironment(import.meta.env.VITE_SUPABASE_URL);
   const repository = useMemo(() => new SupabaseReleaseRepository(client), [client, userId]);
   // Keep listing separate from the open release's revision snapshot. A list refresh
   // must never advance the save revision of a stale workspace.
@@ -261,6 +263,15 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
           {sidebarOpen ? '‹' : '›'}
         </button>
       </div>
+      {environment !== 'PROD' && (
+        <div className="psp-sidebar__environment">
+          <span className="psp-sidebar__environment-badge"
+            role="status" aria-label={environment === 'DEV' ? 'Development environment' : 'Unknown environment'}
+            title={environment === 'DEV' ? 'Development environment' : 'Unknown Supabase environment'}>
+            {environment}
+          </span>
+        </div>
+      )}
       <div className="psp-sidebar__account" title={userEmail || 'Signed-in account'}>
         <span className="psp-sidebar__avatar" aria-hidden="true">{(userEmail || 'U').charAt(0).toUpperCase()}</span>
         {sidebarOpen && <span className="psp-sidebar__identity"><strong>Signed in</strong><small>{userEmail || 'Authenticated user'}</small></span>}
