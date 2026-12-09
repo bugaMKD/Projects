@@ -27,3 +27,9 @@
 .psp-shell__main{min-width:0;overflow:hidden}
 .psp-shell__body{max-width:1480px;margin:0 auto;padding:16px 24px 48px}
 @media(max-width:700px){.psp-shell{--psp-side-width:210px}.psp-shell--collapsed{--psp-side-width:62px}.psp-sidebar{padding:16px 7px}.psp-sidebar__brand{padding-left:2px}.psp-sidebar__item{font-size:12px;gap:6px}.psp-sidebar__brand-name{font-size:12px}.psp-shell__body{padding:12px 11px 30px}}
+
+/* ENV 1.6.1: informational badge, independent of navigation expansion. */
+.psp-sidebar__environment{display:flex;justify-content:flex-start;padding:0 7px;min-width:0}
+.psp-sidebar__environment-badge{display:inline-block;max-width:100%;box-sizing:border-box;padding:4px 7px;border:1px solid #b98532;border-radius:5px;background:#47351d;color:#ffe0a1;font-size:10px;font-weight:750;line-height:1.2;white-space:nowrap}
+.psp-shell--collapsed .psp-sidebar__environment{justify-content:center;padding:0}
+.psp-shell--collapsed .psp-sidebar__environment-badge{font-size:8px;padding:3px 2px;letter-spacing:0}
