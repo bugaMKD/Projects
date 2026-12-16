@@ -11,3 +11,4 @@ supabase/DB/
 playwright-report/
 test-results/
 playwright/.auth/
+.env.e2e.local
