@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "node --import tsx --test tests/*.test.mjs"
+    "test": "node --import tsx --test tests/*.test.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:live": "npm run test:e2e && playwright test --config=playwright.live.config.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
@@ -16,6 +18,7 @@
     "recharts": "^2.15.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

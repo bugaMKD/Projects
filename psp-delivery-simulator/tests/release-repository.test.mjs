@@ -118,3 +118,25 @@ test('invalid record save does not affect other releases',()=>{
  assert.throws(()=>repo.saveRelease(invalid),ReleaseStorageError);
  assert.deepEqual(repo.listReleases().map(r=>r.id),['a']);
 });
+
+// Imported JSON may give draft and established-snapshot keys different order.
+test('baseline validation and local immutability compare values rather than object key order', () => {
+  const storage = new MemoryStorage();
+  const repo = new LocalStorageReleaseRepository(storage);
+  const planning = inputs();
+  const original = establishRelease(createDraftRelease('reordered-bl', now, planning), now, baseline(planning));
+  repo.saveRelease(original);
+  const reorder = value => Array.isArray(value) ? value.map(reorder) :
+    value !== null && typeof value === 'object' ?
+      Object.fromEntries(Object.keys(value).reverse().map(key => [key, reorder(value[key])])) : value;
+  const candidate = replaceReleaseActuals(original, later, [12]);
+  candidate.establishedBaseline = reorder(candidate.establishedBaseline);
+  assert.notEqual(JSON.stringify(candidate.establishedBaseline), JSON.stringify(original.establishedBaseline));
+  repo.saveRelease(candidate);
+  assert.deepEqual(repo.getRelease('reordered-bl').completedSprintPoints, [12]);
+  assert.deepEqual(repo.getRelease('reordered-bl').establishedBaseline, original.establishedBaseline);
+  const altered = structuredClone(candidate);
+  altered.establishedBaseline.forecast.scenarioThroughputs.realistic = 99;
+  assert.throws(() => repo.saveRelease(altered), /Cannot overwrite or unlock/);
+  assert.deepEqual(repo.getRelease('reordered-bl').establishedBaseline, original.establishedBaseline);
+});

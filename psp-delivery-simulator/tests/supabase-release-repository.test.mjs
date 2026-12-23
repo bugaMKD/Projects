@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDraftRelease, establishRelease, replaceReleaseActuals } from '../src/models/ReleaseRecord.ts';
+import { createDraftRelease, establishRelease, replaceReleaseActuals, replaceReleaseSprintResults } from '../src/models/ReleaseRecord.ts';
 import { SupabaseReleaseRepository, ReleaseConflictError } from '../src/repositories/SupabaseReleaseRepository.ts';
 
 const inputs = {
@@ -13,7 +13,8 @@ const draft = () => createDraftRelease('release-1', now, inputs);
 const clone = v => structuredClone(v);
 
 // Small PostgREST-like stub: exercises ownership, validation, stale revisions and no localStorage access.
-function backend() {
+function backend(reorderPayload = false) {
+  const persistedPayload = value => reorderPayload ? reorderJsonKeys(value) : clone(value);
   const rows = new Map();
   const context = { user: 'user-a', authError: null, rows };
   const client = {
@@ -37,13 +38,13 @@ function backend() {
           const key = `${values.owner_id}:${values.id}`;
           if (rows.has(key)) return {data:null,error:{code:'23505',message:'duplicate key'}};
           if (values.owner_id !== context.user) return {data:null,error:{message:'RLS rejected'}};
-          const row = {...clone(values),revision:1};rows.set(key,row);
+          const row = {...clone(values),payload:persistedPayload(values.payload),revision:1};rows.set(key,row);
           return {data:clone(row), error:null};
         }
         if (verb === 'update') {
           const row = matches()[0];
           if (!row) return {data:null,error:null};
-          row.payload=clone(values.payload);row.revision++;
+          row.payload=persistedPayload(values.payload);row.revision++;
           return {data:clone(row),error:null};
         }
         if (verb === 'delete') {
@@ -150,4 +151,73 @@ test('network failure during auth verification preserves revision for reconnect 
   await repo.saveRelease({ ...draft(), updatedAt: '2026-11-23T13:00:00.000Z' });
   assert.equal(context.rows.get('user-a:release-1').revision, 2);
   assert.equal((await repo.getRelease('release-1')).updatedAt, '2026-11-23T13:00:00.000Z');
+});
+
+// JSONB can reorder object keys at any nesting depth; array positions are preserved.
+function reorderJsonKeys(value) {
+  if (Array.isArray(value)) return value.map(reorderJsonKeys);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, reorderJsonKeys(value[key])]));
+  }
+  return value;
+}
+
+test('JSONB round-trip allows actual entry and correction immediately after establishing BL', async () => {
+  const { client, context } = backend(true);
+  const repo = new SupabaseReleaseRepository(client);
+  const planning = {
+    ...inputs,
+    sprintMembers: [...inputs.sprintMembers, { id:'qa', name:'QA', role:'QA', availableDays:5, productivity:1 }],
+  };
+  const initial = createDraftRelease('release-1', now, planning);
+  const baseline = {
+    ...planning,
+    forecast: { forecastStatus:'forecastable',
+      forecastFinishes:{ optimistic:9, realistic:10, pessimistic:12 },
+      scenarioThroughputs:{ optimistic:11, realistic:10, pessimistic:9 },
+      points:[{ sprintNumber:0, sprint:'Start', scope:100, optimistic:0, realistic:0, pessimistic:0 }] },
+  };
+  const established = establishRelease(initial, now, baseline);
+  await repo.saveRelease(established);
+  // Mirror the workspace: refresh cached server state, but keep the in-memory established record.
+  await repo.listReleases();
+  const stored = context.rows.get('user-a:release-1');
+  assert.notEqual(JSON.stringify(stored.payload.draft), JSON.stringify(established.draft));
+  assert.notEqual(JSON.stringify(stored.payload.establishedBaseline), JSON.stringify(established.establishedBaseline));
+  assert.deepEqual(stored.payload.draft, established.draft);
+  assert.deepEqual(stored.payload.establishedBaseline, established.establishedBaseline);
+
+  const first = replaceReleaseSprintResults(established, '2026-11-23T13:00:00.000Z',
+    [{ completedStoryPoints:12, seEffectiveDays:8, qaEffectiveDays:4 }]);
+  await repo.saveRelease(first);
+  let loaded = await repo.getRelease('release-1');
+  assert.deepEqual(loaded.sprintResults, first.sprintResults);
+  assert.deepEqual(loaded.establishedBaseline, established.establishedBaseline);
+  assert.equal(stored.revision, 2);
+
+  const corrected = replaceReleaseSprintResults(first, '2026-11-23T14:00:00.000Z',
+    [{ completedStoryPoints:14, seEffectiveDays:9, qaEffectiveDays:4 }]);
+  await repo.saveRelease(corrected);
+  loaded = await repo.getRelease('release-1');
+  assert.deepEqual(loaded.completedSprintPoints, [14]);
+  assert.deepEqual(loaded.sprintResults, corrected.sprintResults);
+  assert.deepEqual(loaded.establishedBaseline, established.establishedBaseline);
+  assert.deepEqual(loaded.draft, established.draft);
+  assert.equal(stored.revision, 3);
+
+  // A true nested forecast change is still rejected before any Update.
+  const changedForecast = clone(loaded);
+  changedForecast.establishedBaseline.forecast.scenarioThroughputs.realistic = 99;
+  await assert.rejects(repo.saveRelease(changedForecast), /Cannot modify or unlock/);
+
+  // Array ordering is significant even if both copies of the inputs agree.
+  const reorderedTeam = clone(loaded);
+  reorderedTeam.draft.sprintMembers.reverse();
+  reorderedTeam.establishedBaseline.sprintMembers.reverse();
+  await assert.rejects(repo.saveRelease(reorderedTeam), /Cannot modify or unlock/);
+
+  const unlock = { ...loaded, baselineStatus:'draft', establishedBaseline:null };
+  await assert.rejects(repo.saveRelease(unlock), /Cannot modify or unlock/);
+  assert.equal(stored.revision, 3);
+  assert.deepEqual((await repo.getRelease('release-1')).establishedBaseline, established.establishedBaseline);
 });
