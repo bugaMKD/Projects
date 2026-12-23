@@ -1,3 +1,4 @@
+import { sameJsonValue } from '../models/JsonValueEquality';
 import { RELEASE_SCHEMA_VERSION, type ReleaseCollectionV1, type ReleaseRecord } from '../models/ReleaseRecord';
 import { validEffort } from '../models/SprintResult';
 import type { KeyValueStorage, ReleaseRepository } from './ReleaseRepository';
@@ -64,9 +65,9 @@ function validateBaseline(x: unknown): boolean {
 
 function sameInputs(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   // Structural values are canonical for a snapshot; object identity is irrelevant.
-  return JSON.stringify(a.release) === JSON.stringify(b.release) &&
-    JSON.stringify(a.historical) === JSON.stringify(b.historical) &&
-    JSON.stringify(a.sprintMembers) === JSON.stringify(b.sprintMembers);
+  return sameJsonValue(a.release, b.release) &&
+    sameJsonValue(a.historical, b.historical) &&
+    sameJsonValue(a.sprintMembers, b.sprintMembers);
 }
 
 function validRelease(x: unknown): x is ReleaseRecord {
@@ -153,8 +154,8 @@ export class LocalStorageReleaseRepository implements ReleaseRepository {
       }
       if (existing.baselineStatus === 'established' &&
           (candidate.baselineStatus !== 'established' ||
-           JSON.stringify(candidate.establishedBaseline) !== JSON.stringify(existing.establishedBaseline) ||
-           JSON.stringify(candidate.draft) !== JSON.stringify(existing.draft))) {
+           !sameJsonValue(candidate.establishedBaseline, existing.establishedBaseline) ||
+           !sameJsonValue(candidate.draft, existing.draft))) {
         throw new ReleaseStorageError('Cannot overwrite or unlock an established baseline.');
       }
       collection.releases[index] = candidate;

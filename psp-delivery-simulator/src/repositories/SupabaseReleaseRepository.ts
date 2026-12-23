@@ -1,3 +1,4 @@
+import { sameJsonValue } from '../models/JsonValueEquality';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ReleaseRecord } from '../models/ReleaseRecord';
 import { parseReleaseCollection } from './LocalStorageReleaseRepository';
@@ -120,8 +121,8 @@ export class SupabaseReleaseRepository implements AsyncReleaseRepository {
     }
     if (previous.record.baselineStatus === 'established' && (
       candidate.baselineStatus !== 'established' ||
-      JSON.stringify(candidate.draft) !== JSON.stringify(previous.record.draft) ||
-      JSON.stringify(candidate.establishedBaseline) !== JSON.stringify(previous.record.establishedBaseline)
+      !sameJsonValue(candidate.draft, previous.record.draft) ||
+      !sameJsonValue(candidate.establishedBaseline, previous.record.establishedBaseline)
     )) throw new RemoteReleaseError('Cannot modify or unlock an established baseline.');
 
     const { data, error } = await this.client.from('psp_releases')
