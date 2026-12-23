@@ -14,7 +14,7 @@ One codebase (`bugaMKD/Projects`, app directory `psp-delivery-simulator`), two i
 | Local Vite development | Yes | No |
 | Vercel Preview / Development | Yes | No |
 | Vercel Production (`main`) | No | Yes |
-| Live E2E / API tests | Only after guard integration | Never |
+| Live E2E / API tests | Only through the verified guarded DEV harness | Never |
 | CLI default link | Yes | No |
 
 The Supabase Free plan is in use. The CLI version tested during setup was 3.2.0; verify commands against installed CLI help if upgraded. The CLI may describe both independent projects as `production`; always verify the actual project name and reference instead of that label.
@@ -110,7 +110,7 @@ Only after all gates pass, the authorized operator may run `npx supabase db push
 - `assertE2eEnvironment(url, publishableKey)`: throws unless the URL identifies the approved DEV project and the key has the expected publishable format. It cannot verify that the key belongs to that project.
 - `assertE2eSupabaseRequestUrl(value)`: throws unless a Supabase request URL targets the approved DEV HTTPS host. This helper is for Supabase requests, not general browser navigation.
 
-The guard unit tests are in `tests/e2e-environment-guard.test.mjs`. Local tests and build passed at ENV 1.6.2. The helpers alone do not enforce safety. **Do not run live E2E tests until the actual harness is integrated and verified.**
+The guard unit tests are in `tests/e2e-environment-guard.test.mjs`. Local tests and build passed at ENV 1.6.2. The helpers alone do not enforce safety. The Playwright harness now integrates these guards and validates the running DEV app before allowing live traffic. The developer reported 40 passing Playwright tests (8 offline, 32 live DEV). Use only the guarded commands in [Testing and regression strategy](TESTING.md).
 
 Mandatory harness acceptance gates:
 
@@ -120,7 +120,7 @@ Mandatory harness acceptance gates:
 4. Test rejection paths using mocks/offline requests; never send a real request to PROD to prove the guard works. Confirm no remote requests happen when preflight fails.
 5. Keep existing `npm test` offline with respect to real PSP databases; run live E2E separately using an explicit command only after guard validation. Scope cleanup to test-owned DEV data. No reset of shared DEV or PROD without explicit approval.
 
-BMad work remains on `feature/bmad-e2e-tests`. Integrate the validated environment-separation changes into that branch after merging them into main; do not lose the existing BMad setup.
+Environment separation was integrated into the BMad testing branch. See [Testing and regression strategy](TESTING.md) for the maintained regression process and remaining coverage gaps.
 
 ## 7. Backup and recovery limitations
 
@@ -147,4 +147,4 @@ The fourth security migration must remain pending in PROD until a reliable backu
 - ENV 1.6.5: run regression tests/build, inspect staged changes and validate Preview before merging to main; verify Production uses PROD after deployment. No production SQL changes as part of this merge.
 - Confirm historical Preview cleanup and record final isolation evidence (network targets, synthetic release test and auth isolation). Acceptance was reported generally, but individual results were not all independently supplied.
 - ENV 1.4 deferred; fourth PROD migration pending.
-- Live BMad E2E execution blocked until actual harness enforcement is integrated and tested.
+- Live BMad E2E harness integrated; 40 Playwright tests passed as reported by the developer. The backup/recovery and production migration gates above remain open.
