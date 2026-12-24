@@ -5,6 +5,7 @@ import { establishBaseline } from '../src/models/EstablishedBaseline.ts';
 import {
   newWorkspaceSession, openWorkspaceSession, editWorkspaceSession, hasUnsavedDraftChanges,
   persistWorkspaceDraft, persistWorkspaceBaseline, persistWorkspaceActuals,
+  hydrateWorkspaceSession, hasUnsavedCurrentPlanChanges, prepareWorkspaceCurrentPlanSave, persistWorkspaceCurrentPlan,
 } from '../src/services/ReleaseWorkspaceOperations.ts';
 
 const inputs = () => ({
@@ -120,4 +121,62 @@ test('two saved releases never overwrite each other',()=>{
  const second=inputs();second.release.releaseName='Beta';
  persistWorkspaceDraft(repo,newWorkspaceSession('beta',t1,second),t1);
  assert.equal(repo.listReleases().length,2);assert.equal(openWorkspaceSession(repo,'alpha').committed.release.releaseName,'Alpha');
+});
+
+const establishedSession = (repo) => {
+ const s=newWorkspaceSession('alpha',t1,inputs());
+ return persistWorkspaceBaseline(repo,s,t1,establishBaseline(s.committed.release,s.committed.historical,s.committed.sprintMembers,forecast()));
+};
+const changedPlan = () => {
+ const i=inputs(); i.sprintMembers[0].availableDays=8;
+ return {scopeStoryPoints:160,variationPercent:20,sprintMembers:i.sprintMembers};
+};
+test('current plan preview detects changes without writing and ignores JSONB key order',()=>{
+ const {repo,store}=setup(); const s=establishedSession(repo);
+ const same={sprintMembers:inputs().sprintMembers.map(m=>({productivity:m.productivity,role:m.role,name:m.name,id:m.id,availableDays:m.availableDays})),variationPercent:15,scopeStoryPoints:100};
+ assert.equal(hasUnsavedCurrentPlanChanges(s,same),false);
+ assert.equal(hasUnsavedCurrentPlanChanges(s,changedPlan()),true);
+ assert.equal(store.writes,1);
+ assert.equal(repo.getRelease('alpha').currentPlan,undefined);
+});
+test('explicit current plan save preserves BL and actuals, and reopen restores CF inputs',()=>{
+ const {repo,store}=setup(); const s=persistWorkspaceActuals(repo,establishedSession(repo),t2,[9,12]);
+ const before=structuredClone(s.saved); const plan=changedPlan();
+ const next=persistWorkspaceCurrentPlan(repo,s,t2,plan);
+ assert.equal(store.writes,3);
+ assert.deepEqual(next.saved.establishedBaseline,before.establishedBaseline);
+ assert.deepEqual(next.saved.draft,before.draft);
+ assert.deepEqual(next.saved.sprintResults,before.sprintResults);
+ assert.deepEqual(next.saved.completedSprintPoints,[9,12]);
+ assert.equal(hasUnsavedCurrentPlanChanges(next,plan),false);
+ const reopened=openWorkspaceSession(repo,'alpha');
+ assert.equal(reopened.committed.release.scopeStoryPoints,160);
+ assert.equal(reopened.committed.release.variationPercent,20);
+ assert.equal(reopened.committed.release.releaseName,'Alpha');
+ assert.deepEqual(reopened.committed.historical,inputs().historical);
+ assert.equal(reopened.committed.sprintMembers[0].availableDays,8);
+ plan.sprintMembers[0].availableDays=1;
+ assert.equal(reopened.committed.sprintMembers[0].availableDays,8);
+ const updated=persistWorkspaceActuals(repo,reopened,t2,[9,12,8]);
+ assert.deepEqual(updated.saved.currentPlan,next.saved.currentPlan);
+ assert.equal(updated.committed.release.scopeStoryPoints,160);
+});
+test('cloud save preparation is pure; hydrate reads effective inputs after successful persistence',()=>{
+ const {repo,store}=setup(); const s=establishedSession(repo);
+ const prepared=prepareWorkspaceCurrentPlanSave(s,t2,changedPlan());
+ assert.equal(store.writes,1);
+ assert.equal(s.saved.currentPlan,undefined);
+ assert.equal(hydrateWorkspaceSession(prepared).committed.release.scopeStoryPoints,160);
+ assert.equal(hydrateWorkspaceSession(prepared).committed.release.releaseName,'Alpha');
+});
+test('current plan save rejects drafts, invalid input, and does not mutate on failed write',()=>{
+ const {repo,store}=setup(); const draft=newWorkspaceSession('draft',t1,inputs());
+ assert.throws(()=>prepareWorkspaceCurrentPlanSave(draft,t2,changedPlan()),/Save the release/);
+ assert.throws(()=>prepareWorkspaceCurrentPlanSave(persistWorkspaceDraft(repo,draft,t1),t2,changedPlan()),/Establish/);
+ const s=establishedSession(repo);
+ assert.throws(()=>persistWorkspaceCurrentPlan(repo,s,t2,{...changedPlan(),scopeStoryPoints:0}),/Invalid current/);
+ store.failWrite=true;
+ assert.throws(()=>persistWorkspaceCurrentPlan(repo,s,t2,changedPlan()),/Cannot save/);
+ assert.equal(s.saved.currentPlan,undefined);
+ assert.equal(repo.getRelease('alpha').currentPlan,undefined);
 });

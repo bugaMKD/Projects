@@ -2,6 +2,9 @@ import type { EstablishedBaseline } from '../models/EstablishedBaseline';
 import {
   createDraftRelease,
   establishRelease,
+  getCurrentPlan,
+  getCurrentReleaseInputs,
+  saveCurrentPlan,
   replaceReleaseActuals,
   replaceReleaseSprintResults,
   saveDraftRelease,
@@ -10,6 +13,8 @@ import {
   type ReleaseRecord,
 } from '../models/ReleaseRecord';
 import { getSprintResults, validateSprintResults, type SprintResult } from '../models/SprintResult';
+import type { CurrentReleasePlan } from '../models/CurrentReleasePlan';
+import { sameJsonValue } from '../models/JsonValueEquality';
 import type { ReleaseRepository } from '../repositories/ReleaseRepository';
 
 /** A UI workspace contains the release record as loaded/last saved, plus editable draft inputs. */
@@ -39,7 +44,36 @@ export function openWorkspaceSession(
 ): WorkspaceSession {
   const record = repository.getRelease(releaseId);
   if (!record) throw new Error('Release not found. Refresh the release list.');
-  return { saved: record, committed: clone(record.draft), persisted: true };
+  return hydrateWorkspaceSession(record);
+}
+
+
+/** Shared hydration for local and cloud workspaces, including legacy BL-only releases. */
+export function hydrateWorkspaceSession(record: ReleaseRecord): WorkspaceSession {
+  return { saved: record, committed: getCurrentReleaseInputs(record), persisted: true };
+}
+
+/** Compare only mutable CF assumptions; JSONB object key order is immaterial. */
+export function hasUnsavedCurrentPlanChanges(session: WorkspaceSession, plan: CurrentReleasePlan): boolean {
+  return session.saved.baselineStatus === 'established' &&
+    !sameJsonValue(getCurrentPlan(session.saved), plan);
+}
+
+/** Pure save preparation, shared by synchronous local and asynchronous cloud persistence. */
+export function prepareWorkspaceCurrentPlanSave(
+  session: WorkspaceSession, now: string, plan: CurrentReleasePlan,
+): ReturnType<typeof saveCurrentPlan> {
+  if (!session.persisted) throw new Error('Save the release before editing the current plan.');
+  return saveCurrentPlan(session.saved, now, plan);
+}
+
+/** Explicit CF write; the caller receives a new session only after storage succeeds. */
+export function persistWorkspaceCurrentPlan(
+  repository: ReleaseRepository, session: WorkspaceSession, now: string, plan: CurrentReleasePlan,
+): WorkspaceSession {
+  const next = prepareWorkspaceCurrentPlanSave(session, now, plan);
+  repository.saveRelease(next);
+  return hydrateWorkspaceSession(next);
 }
 
 /** Edits affect memory only. Draft BL is never saved just because a field changed. */
@@ -86,7 +120,7 @@ export function persistWorkspaceBaseline(
   const updatedDraft = saveDraftRelease(session.saved, now, session.committed);
   const established = establishRelease(updatedDraft, now, baselineSnapshot);
   repository.saveRelease(established); // one storage write; no intermediate Draft save
-  return { saved: established, committed: clone(established.draft), persisted: true };
+  return hydrateWorkspaceSession(established);
 }
 
 /** Sprint actuals can evolve without modifying a saved Established BL. */
