@@ -28,9 +28,12 @@ test('five capacity-impact tiles are in the required order', () => {
   assertPsp.equal((metrics.match(/<Metric title=/g)||[]).length,5);
 });
 
-test('five tiles occupy a single grid row with horizontal overflow on narrow screens', () => {
-  assert.match(impact, /gridTemplateColumns:'repeat\(5, minmax\(160px, 1fr\)\)'/);
-  assert.match(impact, /overflowX:'auto'/);
+test('five tiles share one row on wide screens and wrap as available width decreases', () => {
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  assert.match(impact, /className="capacity-impact-five"/);
+  assert.match(css, /\.capacity-impact-five \{ display: grid; grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
+  assert.match(css, /@container \(max-width: 930px\)[\s\S]*?repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(css, /@container \(max-width: 520px\)[\s\S]*?repeat\(2, minmax\(0, 1fr\)\)/);
 });
 
 test('Save Draft is left, Establish Baseline right on the same action row', () => {

@@ -34,10 +34,11 @@ test('BL forecast and future capacity precede PSP allocation', () => {
   assert.ok(sprint < grid && grid < outlook && outlook < capacity && capacity < allocation);
 });
 
-test('5.4.6 section labels reflect updated order', () => {
+test('section labels remain available as contextual title help', () => {
   assert.match(workspace, /eyebrow="02 \/ Actual delivery"/);
   assert.match(workspace, /eyebrow="03 \/ Capacity planning · Preserved from v1"/);
   assert.match(workspace, /'04 \/ Established BL outlook' : '04 \/ Draft BL delivery outlook'/);
+  assert.match(workspace, /<span>\{eyebrow\}<\/span>/);
 });
 
 test('5.4.6 sprint editing and persistence controls remain available', () => {
