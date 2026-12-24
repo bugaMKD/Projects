@@ -125,6 +125,11 @@ export class SupabaseReleaseRepository implements AsyncReleaseRepository {
       !sameJsonValue(candidate.establishedBaseline, previous.record.establishedBaseline)
     )) throw new RemoteReleaseError('Cannot modify or unlock an established baseline.');
 
+    if (previous.record.baselineStatus === 'established' && previous.record.currentPlan !== undefined &&
+        candidate.baselineStatus === 'established' && candidate.currentPlan === undefined) {
+      throw new RemoteReleaseError('Cannot silently remove a saved current plan.');
+    }
+
     const { data, error } = await this.client.from('psp_releases')
       .update({ payload: candidate })
       .eq('owner_id', owner).eq('id', candidate.id).eq('revision', previous.revision)

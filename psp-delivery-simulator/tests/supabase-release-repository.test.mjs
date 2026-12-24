@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDraftRelease, establishRelease, replaceReleaseActuals, replaceReleaseSprintResults } from '../src/models/ReleaseRecord.ts';
+import { createDraftRelease, establishRelease, replaceReleaseActuals, replaceReleaseSprintResults, getCurrentPlan, saveCurrentPlan } from '../src/models/ReleaseRecord.ts';
 import { SupabaseReleaseRepository, ReleaseConflictError } from '../src/repositories/SupabaseReleaseRepository.ts';
 
 const inputs = {
@@ -220,4 +220,41 @@ test('JSONB round-trip allows actual entry and correction immediately after esta
   await assert.rejects(repo.saveRelease(unlock), /Cannot modify or unlock/);
   assert.equal(stored.revision, 3);
   assert.deepEqual((await repo.getRelease('release-1')).establishedBaseline, established.establishedBaseline);
+});
+
+
+test('current plan survives cloud JSONB round-trip, preserves BL, rejects stale edits and accidental removal', async () => {
+  const { client, context } = backend(true);
+  const a = new SupabaseReleaseRepository(client);
+  const b = new SupabaseReleaseRepository(client);
+  const initial = draft();
+  const baseline = {
+    ...initial.draft,
+    forecast: { forecastStatus: 'forecastable', forecastFinishes: { optimistic: 9, realistic: 10, pessimistic: 12 },
+      scenarioThroughputs: { optimistic: 11, realistic: 10, pessimistic: 9 },
+      points: [{ sprintNumber: 0, sprint: 'Start', scope: 100, optimistic: 0, realistic: 0, pessimistic: 0 }] },
+  };
+  const record = establishRelease(initial, now, baseline);
+  await a.saveRelease(record);
+  const original = await b.getRelease('release-1');
+  const plan = getCurrentPlan(record);
+  plan.scopeStoryPoints = 140;
+  plan.variationPercent = 20;
+  plan.sprintMembers[0].productivity = 0.75;
+  const current = saveCurrentPlan(record, '2026-11-23T13:00:00.000Z', plan);
+  await a.saveRelease(current);
+  const loaded = await a.getRelease('release-1');
+  assert.deepEqual(loaded.currentPlan, plan);
+  assert.deepEqual(loaded.establishedBaseline, record.establishedBaseline);
+  assert.deepEqual(loaded.draft, record.draft);
+  assert.equal(context.rows.get('user-a:release-1').revision, 2);
+  await assert.rejects(b.saveRelease(saveCurrentPlan(original, '2026-11-23T14:00:00.000Z', { ...plan, scopeStoryPoints: 160 })), ReleaseConflictError);
+  const reset = clone(loaded);
+  delete reset.currentPlan;
+  await assert.rejects(a.saveRelease(reset), /Cannot silently remove/);
+  const actual = replaceReleaseActuals(loaded, '2026-11-23T15:00:00.000Z', [18]);
+  await a.saveRelease(actual);
+  assert.deepEqual((await a.getRelease('release-1')).currentPlan, plan);
+  assert.deepEqual((await a.getRelease('release-1')).establishedBaseline, record.establishedBaseline);
+  assert.equal(context.rows.get('user-a:release-1').revision, 3);
 });

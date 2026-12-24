@@ -2,6 +2,7 @@ import type { DraftBaselineConfig } from './DraftBaselineConfig';
 import type { HistoricalData } from './HistoricalData';
 import type { TeamMember } from './TeamMember';
 import type { EstablishedBaseline } from './EstablishedBaseline';
+import { isValidCurrentReleasePlan, type CurrentReleasePlan } from './CurrentReleasePlan';
 import { getSprintResults, validateSprintResults, type SprintResult } from './SprintResult';
 
 /** Version for the serialized release record, not the forecasting algorithm. */
@@ -37,6 +38,8 @@ export interface EstablishedReleaseRecord extends ReleaseMetadata {
   draft: ReleaseInputs;
   /** Frozen forecast snapshot from Iteration 4.3.4a; never recalculate on load. */
   establishedBaseline: EstablishedBaseline;
+  /** Optional in v1: absent means the current plan inherits the frozen BL assumptions. */
+  currentPlan?: CurrentReleasePlan;
 }
 
 export type ReleaseRecord = DraftReleaseRecord | EstablishedReleaseRecord;
@@ -151,6 +154,54 @@ export function establishRelease(
     baselineStatus: 'established',
     draft: cloneInputs(record.draft),
     establishedBaseline: freezeSnapshot(structuredClone(baseline)),
+  };
+}
+
+/**
+ * Backward-compatible read: the current plan equals BL until it is explicitly
+ * saved. No read-time database write or mutation of a legacy record is needed.
+ */
+export function getCurrentPlan(record: EstablishedReleaseRecord): CurrentReleasePlan {
+  if (record.currentPlan !== undefined) return structuredClone(record.currentPlan);
+  const baseline = record.establishedBaseline;
+  return {
+    scopeStoryPoints: baseline.release.scopeStoryPoints,
+    variationPercent: baseline.release.variationPercent,
+    sprintMembers: baseline.sprintMembers.map(({ id, name, role, availableDays, productivity }) =>
+      ({ id, name, role, availableDays, productivity })),
+  };
+}
+
+/** Effective planning inputs for the CF. Name and historical productivity stay in the BL. */
+export function getCurrentReleaseInputs(record: ReleaseRecord): ReleaseInputs {
+  if (record.baselineStatus === 'draft') return cloneInputs(record.draft);
+  const plan = getCurrentPlan(record);
+  return {
+    release: {
+      releaseName: record.establishedBaseline.release.releaseName,
+      scopeStoryPoints: plan.scopeStoryPoints,
+      variationPercent: plan.variationPercent,
+    },
+    historical: { ...record.establishedBaseline.historical },
+    sprintMembers: plan.sprintMembers,
+  };
+}
+
+/**
+ * Explicit current-plan save. Never changes the immutable draft snapshot,
+ * baseline curves, identity or recorded sprint results. A reduced scope may
+ * be below delivered SP; actuals are never truncated to fit it.
+ */
+export function saveCurrentPlan(record: ReleaseRecord, now: string, plan: CurrentReleasePlan): EstablishedReleaseRecord {
+  if (record.baselineStatus !== 'established') throw new Error('Establish the baseline before saving a current plan.');
+  validateMetadata(record.id, now);
+  if (!isValidCurrentReleasePlan(plan)) throw new Error('Invalid current release plan.');
+  return {
+    ...record,
+    updatedAt: now,
+    currentPlan: structuredClone(plan),
+    completedSprintPoints: [...record.completedSprintPoints],
+    sprintResults: getSprintResults(record),
   };
 }
 

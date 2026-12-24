@@ -1,6 +1,7 @@
 import { sameJsonValue } from '../models/JsonValueEquality';
 import { RELEASE_SCHEMA_VERSION, type ReleaseCollectionV1, type ReleaseRecord } from '../models/ReleaseRecord';
 import { validEffort } from '../models/SprintResult';
+import { isValidCurrentReleasePlan } from '../models/CurrentReleasePlan';
 import type { KeyValueStorage, ReleaseRepository } from './ReleaseRepository';
 
 export const RELEASES_STORAGE_KEY = 'psp-delivery-simulator:releases:v1';
@@ -80,8 +81,9 @@ function validRelease(x: unknown): x is ReleaseRecord {
     !x.sprintResults.every((r, i) => object(r) && nonnegative(r.completedStoryPoints) &&
       r.completedStoryPoints === (x.completedSprintPoints as number[])[i] &&
       validEffort(r.seEffectiveDays) && validEffort(r.qaEffectiveDays)))) return false;
-  if (x.baselineStatus === 'draft') return x.establishedBaseline === null;
+  if (x.baselineStatus === 'draft') return x.establishedBaseline === null && !Object.prototype.hasOwnProperty.call(x, 'currentPlan');
   if (x.baselineStatus !== 'established' || !validateBaseline(x.establishedBaseline)) return false;
+  if (Object.prototype.hasOwnProperty.call(x, 'currentPlan') && !isValidCurrentReleasePlan(x.currentPlan)) return false;
   return sameInputs(x.draft as Record<string, unknown>, x.establishedBaseline as Record<string, unknown>);
 }
 
@@ -157,6 +159,10 @@ export class LocalStorageReleaseRepository implements ReleaseRepository {
            !sameJsonValue(candidate.establishedBaseline, existing.establishedBaseline) ||
            !sameJsonValue(candidate.draft, existing.draft))) {
         throw new ReleaseStorageError('Cannot overwrite or unlock an established baseline.');
+      }
+      if (existing.baselineStatus === 'established' && existing.currentPlan !== undefined &&
+          candidate.baselineStatus === 'established' && candidate.currentPlan === undefined) {
+        throw new ReleaseStorageError('Cannot silently remove a saved current plan.');
       }
       collection.releases[index] = candidate;
     }
