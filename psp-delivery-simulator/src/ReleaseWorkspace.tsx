@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { capacityBuckets } from './mockData';
 import { buildReleaseChartDataset } from './services/releaseChartData';
@@ -34,8 +34,25 @@ const formatFinish = (sprint: number | null): string =>
 function Metric({ title, value, detail }: { title: string; value: string; detail: string }) {
   return <article className="metric"><div className="metric__label">{title}</div><div className="metric__value">{value}</div><div className="metric__detail">{detail}</div></article>;
 }
+// Help stays out of the layout and is available on pointer hover or keyboard focus.
+function HeadingHelp({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const open = (hovered || focused) && !dismissed;
+  return <span className="psp-heading-help"
+    onMouseEnter={() => { setHovered(true); setDismissed(false); }}
+    onMouseLeave={() => setHovered(false)}>
+    <span className="psp-heading-help-trigger" tabIndex={0} aria-describedby={id}
+      onFocus={() => { setFocused(true); setDismissed(false); }}
+      onBlur={() => setFocused(false)}
+      onKeyDown={event => { if (event.key === 'Escape') setDismissed(true); }}>{title}</span>
+    <span id={id} role="tooltip" className="psp-heading-help-popup" hidden={!open}>{children}</span>
+  </span>;
+}
 function SectionHeading({ eyebrow, title, description }: { eyebrow: string; title: string; description?: string }) {
-  return <div className="section-heading"><div className="eyebrow">{eyebrow}</div><h2>{title}</h2>{description && <p>{description}</p>}</div>;
+  return <div className="section-heading psp-compact-heading"><div className="eyebrow">{eyebrow}</div><h2 aria-label={title}>{description ? <HeadingHelp title={title}>{description}</HeadingHelp> : title}</h2></div>;
 }
 export interface ReleaseWorkspaceProps {
   session: WorkspaceSession;
@@ -310,6 +327,19 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
       </section>
       <style>{'@media (max-width: 900px) { .psp-planning-compare { grid-template-columns: minmax(0, 1fr) !important; } } .psp-planning-compare > * { min-width:0; } .psp-planning-compare .psp-chart-pane .chart-wrap { min-height:350px; }'}</style>
       <style>{`
+  .psp-heading-help { position: relative; display: inline-block; max-width: 100%; }
+  .psp-heading-help-trigger { cursor: help; }
+  .psp-heading-help-trigger::after { content: ' ⓘ'; color: #64738b; font-size: 12px; font-weight: 500; }
+  .psp-heading-help-trigger:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; border-radius: 2px; }
+  .psp-heading-help-popup { position: absolute; top: 100%; left: 0; z-index: 50;
+    width: min(350px, calc(100vw - 80px)); padding: 10px 12px; border: 1px solid #334155;
+    border-radius: 8px; background: #172b4d; color: #fff; box-shadow: 0 5px 16px #172b4d38;
+    font-size: 12px; font-weight: 400; line-height: 1.55; letter-spacing: normal; text-align: left;
+    white-space: normal; }
+  .psp-heading-help-popup > span { display: block; }
+  .psp-heading-help-popup > span + span { margin-top: 7px; }
+  .psp-compact-heading { margin-bottom: 12px; }
+  .psp-compact-heading h2 { margin-bottom: 0; }
   .psp-combined-planning .psp-planning-compare { align-items: stretch; }
   .psp-combined-planning .psp-planning-compare > .panel {
     min-width: 0; min-height: 440px; height: 100%; box-sizing: border-box;
@@ -328,14 +358,16 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
       <div className="psp-planning-compare" style={{display:'grid',gridTemplateColumns:'minmax(0, 1fr) minmax(0, 1fr)',gap:16,alignItems:'stretch',marginBottom:0}}>
       <section className="panel psp-capacity-pane" aria-label="BL future team capacity" style={{marginBottom:20}}>
         <div className="psp-capacity-body">
-          <div className="psp-capacity-heading" style={{color:'#172b4d',marginBottom:12}}>
-            <span style={{fontWeight:700,fontSize:18}}>Future SE/QA Capacity</span>
+          <div className="psp-capacity-heading" style={{color:'#172b4d',marginBottom:8}}>
+            <span style={{fontWeight:700,fontSize:18}}><HeadingHelp title="Future SE/QA Capacity">
+              <span><strong>{established ? 'Established BL · Locked' : 'Draft BL · Not established'} · Realistic velocity: {formatStoryPoints(currentVelocity)} SP/sprint · {capacityBalance}</strong></span>
+              <span>Configure planned available days <strong>per future sprint</strong> and individual productivity. Edit a member and select Apply row (✓) to apply changes. These are not historical effective days.</span>
+              <span>ADS = Available days / sprint · PROD = Productivity (%) · SE = Software Engineer · QA = Quality Assurance</span>
+            </HeadingHelp></span>
             <span style={{display:'block',fontSize:12,color:'#64738b',marginTop:4}}>{established ? 'Established BL · Locked' : 'Draft BL · Not established'} · Realistic velocity: {formatStoryPoints(currentVelocity)} SP/sprint · {capacityBalance}</span>
           </div>
-          <div style={{paddingTop:18}}>
-            <p style={{fontSize:13,color:'#64738b',marginTop:0}}>Configure planned available days <strong>per future sprint</strong> and individual productivity. Leave a field or press Enter to apply changes. These are not historical effective days.</p>
+          <div style={{paddingTop:0}}>
         <div style={{display:'grid',gap:12}}>
-          <p style={{fontSize:11,color:'#64738b',margin:'0 0 8px'}}>ADS = Available days / sprint · PROD = Productivity (%) · SE = Software Engineer · QA = Quality Assurance</p>
         <div role="table" aria-label="Future team capacity table" style={{overflowX:'auto',width:'100%'}}>
           <div role="row" style={{display:'grid',gridTemplateColumns:'minmax(94px,1fr) 38px 49px 52px 65px',minWidth:326,gap:5,padding:'6px 4px',fontSize:11,fontWeight:700,color:'#64738b'}}>
             <span role="columnheader">Name</span><span role="columnheader">Role</span><span role="columnheader">ADS</span><span role="columnheader">PROD</span><span role="columnheader">Actions</span>
@@ -385,7 +417,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
       <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} onEntriesChange={setImpactEntries}
         cloudMode={impactCloudMode} remoteRegister={impactRegister} remotePending={impactPending}
         remoteError={impactError} protectedEntryIds={protectedImpactIds} onCommit={onImpactCommit} />
-      <section className="panel chart-panel psp-chart-pane" style={{gridColumn:'1 / -1'}}><SectionHeading eyebrow={established ? '01 / Established BL vs reality' : '01 / Draft BL vs reality'} title="Release burn-up" description="All three BL lines begin at Start. After establishment the BL lines are fixed; actual delivery remains separate." />
+      <section className="panel chart-panel psp-chart-pane" style={{gridColumn:'1 / -1'}}><SectionHeading eyebrow={established ? '01 / Established BL vs reality' : '01 / Draft BL vs reality'} title="Release burn-up" description="All three BL forecasts begin at Start and come from historical productivity and future per-sprint SE/QA capacity. Established BL lines never change with actuals. Dashed simulated lines use included delivery-impact assumptions from the last completed sprint. Cloud mode saves confirmed changes to Supabase." />
         {impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery) && <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',margin:'10px 0',fontSize:12}}>
           <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showAllSimulated} onChange={e => setShowAllSimulated(e.target.checked)}/> Show simulated optimistic and pessimistic</label>
           {impactChart.error ? <span role="alert" style={{color:'#b42318'}}>Simulation not applied: {impactChart.error}</span> :
@@ -407,7 +439,6 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
           {impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery) && !impactChart.error && showAllSimulated && <Line name="Sim Pessimistic" type="linear" dataKey="simulatedPessimistic" stroke="#b45309" strokeWidth={2} strokeDasharray="5 5" dot={false} connectNulls={false} isAnimationActive={false}/>}
           <Line name="Actual delivered" type="linear" dataKey="actual" stroke="#15213b" strokeWidth={3.5} dot={{r:3.5,fill:'#15213b',strokeWidth:1}} connectNulls={false} isAnimationActive={false}/>
         </LineChart></ResponsiveContainer></div>
-        <div className="chart-note"><span className="info-circle">i</span> The three BL forecasts come from historical productivity and future per-sprint SE/QA capacity. Established BL lines never change with actuals. Dashed simulated lines use included delivery-impact assumptions from the last completed sprint. Cloud mode saves confirmed changes to Supabase.</div>
       </section>
       </div>
       </section>
@@ -525,13 +556,12 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
         })}</tbody></table></div>
       </section>
       <div className="lower-grid">
-        <section className="panel"><SectionHeading eyebrow={established ? '04 / Established BL outlook' : '04 / Draft BL delivery outlook'} title={established ? "Established BL completion forecast" : "Draft BL completion forecast"} description="Calculated completion sprints from editable scope, variation and historical productivity, with editable per-sprint SE/QA capacity." />
+        <section className="panel"><SectionHeading eyebrow={established ? '04 / Established BL outlook' : '04 / Draft BL delivery outlook'} title={established ? "Established BL completion forecast" : "Draft BL completion forecast"} description="Calculated completion sprints from scope, variation, historical productivity and per-sprint SE/QA capacity. Once established, actual delivery does not recalculate them." />
           <div className="forecast-rows">{[
             {label:'BL Optimistic',sprint:data.forecastFinishes.optimistic,rate:data.scenarioThroughputs.optimistic,color:'#19986f'},
             {label:'BL Realistic',sprint:data.forecastFinishes.realistic,rate:data.scenarioThroughputs.realistic,color:'#3778e6'},
             {label:'BL Pessimistic',sprint:data.forecastFinishes.pessimistic,rate:data.scenarioThroughputs.pessimistic,color:'#d79b34'}
           ].map(f=><div className="forecast-row" key={f.label}><span className="forecast-dot" style={{background:f.color}}/><span className="forecast-name">{f.label}</span><span className="forecast-rate">{formatStoryPoints(f.rate)} SP/sprint</span><strong>{formatFinish(f.sprint)}</strong></div>)}</div>
-          <div className="divider"/><p className="outlook-note">These completion estimates are based on the BL inputs. Once established, actual delivery does not recalculate them.</p>
         </section>
         <ReleaseHistoricalCapacityView historical={established?.historical ?? validHistorical} sprintMembers={established?.sprintMembers ?? validSprintMembers} established={!!established} mode="future"/>
       </div>
