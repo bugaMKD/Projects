@@ -401,4 +401,32 @@ test.describe('E2E 2.0 - baseline configuration and establishment (DEV)', () => 
     await expect(establishButton(page)).toHaveCount(0);
     await expectForecast(page, [9.6, 8, 6.4], [13, 15, 19], true);
   });
+
+  test('B07 - planning density, contextual help and independent capacity collapse', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await newDraft(page, ownName('B07'));
+    const capacity = page.getByRole('region', { name: 'BL future team capacity', exact: true });
+    const impact = page.getByRole('region', { name: 'Delivery Impact', exact: true });
+    const chart = page.locator('.psp-chart-pane');
+    const title = capacity.getByText('Future SE/QA Capacity', { exact: true });
+    await expect(capacityTable(page)).toBeVisible();
+    await expect(chart).toBeVisible();
+    const bounds = await Promise.all([capacity.boundingBox(), impact.boundingBox(), chart.boundingBox()]);
+    expect(bounds.every(Boolean)).toBeTruthy();
+    const [capacityBox, impactBox, chartBox] = bounds.map(box => box!);
+    expect(chartBox.y - Math.max(capacityBox.y + capacityBox.height, impactBox.y + impactBox.height)).toBeLessThanOrEqual(30);
+
+    await title.hover();
+    await expect(page.getByRole('tooltip').filter({ hasText: 'ADS = Available days / sprint' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('tooltip').filter({ hasText: 'ADS = Available days / sprint' })).toBeHidden();
+    await capacity.getByRole('button', { name: 'Collapse Future SE/QA Capacity' }).click();
+    await expect(capacityTable(page)).toBeHidden();
+    await expect(capacity.getByText(/Realistic velocity:/)).toBeVisible();
+    await expect(chart).toBeVisible();
+    await expect(impact).toBeVisible();
+    await capacity.getByRole('button', { name: 'Expand Future SE/QA Capacity' }).click();
+    await expect(capacityTable(page)).toBeVisible();
+    await expectCapacity(page, 10, 10, 10, 10);
+  });
 });

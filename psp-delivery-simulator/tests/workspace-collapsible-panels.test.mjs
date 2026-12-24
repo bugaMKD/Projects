@@ -15,13 +15,14 @@ const panelBody = (label) => {
   return s.slice(begin, end);
 };
 
-test('only release configuration and historical productivity are collapsible', () => {
+test('release configuration, historical productivity and future capacity are collapsible', () => {
   const s = readFileSync(new URL('../src/ReleaseWorkspace.tsx', import.meta.url), 'utf8');
   assert.match(s, /const \[releaseConfigOpen, setReleaseConfigOpen\] = useState\(!established\)/);
   assert.match(s, /const \[historicalOpen, setHistoricalOpen\] = useState\(!established\)/);
   assert.match(s, /open=\{releaseConfigOpen\}/);
   assert.match(s, /open=\{historicalOpen\}/);
-  assert.doesNotMatch(s, /teamCapacityOpen|aria-label="Future team capacity details"/);
+  assert.match(s, /aria-expanded=\{teamCapacityOpen\}/);
+  assert.match(s, /hidden=\{!teamCapacityOpen\}/);
   assert.match(s, /className="panel psp-combined-planning"/);
   assert.match(s, /aria-label="Future team capacity table"/);
 });
@@ -34,13 +35,14 @@ test('release configuration header includes scope and full set of inputs', () =>
   assert.match(body, /Release name/);
 });
 
-test('team capacity is always visible in shared planning card', () => {
+test('team capacity can collapse independently without hiding chart', () => {
   const source = readPspSource(resolvePspPath(process.cwd(), 'src/ReleaseWorkspace.tsx'),'utf8');
   assertPsp.match(source,/className="panel psp-combined-planning"/);
   assertPsp.match(source,/aria-label="Future team capacity table"/);
   assertPsp.match(source,/capacityForm\.map/);
   assertPsp.match(source,/className="panel chart-panel psp-chart-pane"/);
-  assertPsp.doesNotMatch(source,/aria-label="Future team capacity details"/);
+  assertPsp.match(source,/id="psp-future-capacity-content" hidden=\{!teamCapacityOpen\}/);
+  assertPsp.match(source,/disabled=\{teamCapacityOpen && \(editingCapacityMemberId !== null \|\| capacityValidation.members === null\)\}/);
   assertPsp.ok(source.indexOf('aria-label="Capacity impact and forecast visibility"')>source.indexOf('className="panel chart-panel psp-chart-pane"'));
 });
 

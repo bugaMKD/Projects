@@ -51,6 +51,7 @@ test('capacity editing uses explicit row apply/cancel with validation', () => {
   assertPsp.match(source,/commitDraftSprintCapacityForm\(capacityForm,validSprintMembers\)/);
   assertPsp.match(source,/if\(result\.applied\) \{setValidSprintMembers\(result\.members\)/);
   assertPsp.match(source,/setCapacityForm\(createDraftSprintCapacityForm\(validSprintMembers\)\)/);
-  assertPsp.match(source,/capacityValidation\.members===null/);
+  assertPsp.match(source,/capacityValidation\.members\s*===\s*null/);
+  assertPsp.match(source,/capacityValidation\.members\s*===\s*null\s*&&\s*<p role="alert"/);
 });
 

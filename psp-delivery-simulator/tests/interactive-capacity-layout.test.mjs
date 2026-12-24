@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 const source = readFileSync(resolve(process.cwd(),'src/ReleaseWorkspace.tsx'),'utf8');
+const css = readFileSync(resolve(process.cwd(),'src/styles.css'),'utf8');
 
-test('40/60 split for team capacity and release burn-up',()=>{
+test('capacity and impact side by side with full-width release burn-up',()=>{
   assert.match(source,/className="psp-planning-compare"/);
   assert.match(source,/gridTemplateColumns:'minmax\(0, 1fr\) minmax\(0, 1fr\)'/);
   const a=source.indexOf('aria-label="BL future team capacity"');
   const b=source.indexOf('className="panel chart-panel psp-chart-pane"');
   assert.ok(a>=0 && b>a);
-  assert.match(source,/@media \(max-width: 900px\)/);
+  assert.match(css,/@container \(max-width: 760px\)/);
+  assert.match(css,/\.psp-chart-pane \{ grid-column: 1 \/ -1/);
 });
 test('compact table uses ADS and PROD, with pencil/remove and row apply/cancel',()=>{
   for(const x of ['Future team capacity table','ADS = Available days / sprint','PROD = Productivity (%)','maxLength={20}','title="Edit member"','title="Remove member"','title="Apply row"','title="Cancel edit"']) assert.ok(source.includes(x),x);

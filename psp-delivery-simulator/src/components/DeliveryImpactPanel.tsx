@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { HeadingHelp } from './HeadingHelp';
 import { type DeliveryImpactEntry, type ImpactEntryDraft } from '../models/DeliveryImpactEntry';
 import { createImpact, emptyImpactRegister, historyForImpact, setImpactFlags, softDeleteImpact, restoreImpact, updateImpact, type ImpactRegister } from '../models/DeliveryImpactAudit';
 
@@ -124,7 +125,10 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
     style={{ minWidth: 0, marginBottom: 20, padding: 16 }}>
     <div style={{ display:'flex', flexWrap:'wrap', gap:10, alignItems:'flex-start', justifyContent:'space-between' }}>
       <div style={{ minWidth: 0, flex:'1 1 160px' }}>
-        <div style={{ color:'#172b4d', fontSize:18, fontWeight:700 }}>Delivery Impact</div>
+        <div style={{ color:'#172b4d', fontSize:18, fontWeight:700 }}><HeadingHelp title="Delivery Impact">
+          <span>Add risks, dependencies or impediments to test their effect on the forecast.</span>
+          <span>{cloudMode ? 'Saved to Supabase after each confirmed change.' : 'Changes are session-only in local preview.'}</span>
+        </HeadingHelp></div>
         <p style={{ ...mutedStyle, marginTop:4 }}>
           {visible.length} visible · {unresolved} unresolved · {included} included in forecast
         </p>
@@ -140,14 +144,13 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
       Save this release first to manage cloud delivery impacts. Cloud records cannot be edited until they load.
     </p>}
     {remoteError && <p role="alert" style={{fontSize:12,color:'#b42318'}}>{remoteError}</p>}
-    {cloudMode && remoteRegister !== null && <p style={{...mutedStyle, marginTop:5}}>Saved to Supabase after each confirmed change.</p>}
     {entries.some(e => isProtected(e.id)) && <p role="note" style={{marginTop:12,padding:12,
       background:'#f1f5f9',border:'1px solid #cbd5e1',borderRadius:8,fontSize:13,color:'#334155'}}>
       <strong>Shared Delivery Impact — Read Only.</strong> Shared impacts affect multiple releases and cannot be
       changed here. To edit, resolve, archive, restore, or change forecast inclusion, open the
       Consolidated Workspace → Delivery Impacts → Shared Delivery Impacts. Other individual impacts remain editable.
     </p>}
-    {expanded && <div style={{ marginTop:14 }}>
+    {expanded && <div style={{ marginTop:8 }}>
       <style>{`.psp-impact-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; } .psp-impact-row { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:10px; } .psp-impact-actions { display:flex; gap:6px; flex-wrap:wrap; } .psp-impact-audit-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:8px; }`}</style>
       {formMode !== 'closed' && <div aria-label={formMode === 'edit' ? 'Edit Delivery Impact' : 'Add Delivery Impact'}
         style={{ padding:14, background:'#f8fafc', border:'1px solid #cbd5e1', borderRadius:10, marginBottom:14 }}>
@@ -196,7 +199,7 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
       </div>}
 
       <div aria-label="Delivery impact entries" style={{ display:'grid', gap:8 }}>
-        {visible.length === 0 && <p style={mutedStyle}>No delivery impacts yet. Add a risk, dependency or impediment to test its effect on the forecast.</p>}
+        {visible.length === 0 && <p style={mutedStyle}>No delivery impacts yet.</p>}
         {visible.map(entry => <div key={entry.id} style={{ border:entry.id === editingId ? '2px solid #2563eb' : '1px solid #e2e8f0', borderRadius:9, padding:11 }}>
           <div className="psp-impact-row">
             <div style={{ minWidth:0, flex:'1 1 180px' }}>
@@ -240,7 +243,7 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
 
       {error && <p role="alert" style={{ fontSize:12,color:'#b42318',margin:'10px 0' }}>{error}</p>}
 
-      <div style={{ marginTop:12 }}>
+      <div style={{ marginTop:8 }}>
         <button type="button" onClick={() => setShowArchived(current => !current)} aria-expanded={showArchived} style={buttonStyle}>
           {showArchived ? 'Hide' : 'Show'} archived ({archived.length})
         </button>
