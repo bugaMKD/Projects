@@ -7,8 +7,9 @@ import { historicalMock } from './mockData';
 import { getInitialDraftBaselineConfig } from './data/originalReleaseDataset';
 import { DEFAULT_SPRINT_CAPACITY_MEMBERS } from './models/DraftSprintCapacityInput';
 import { INITIAL_NAVIGATION, navigateToManagement, navigateToNewRelease, navigateToSavedRelease, reconcileDeletedRelease, type NavigationState } from './navigation/ReleaseNavigation';
-import { newWorkspaceSession, openWorkspaceSession, editWorkspaceSession, persistWorkspaceDraft, persistWorkspaceBaseline, persistWorkspaceSprintResults, type WorkspaceSession } from './services/ReleaseWorkspaceOperations';
+import { newWorkspaceSession, openWorkspaceSession, editWorkspaceSession, persistWorkspaceDraft, persistWorkspaceCurrentPlan, persistWorkspaceBaseline, persistWorkspaceSprintResults, type WorkspaceSession } from './services/ReleaseWorkspaceOperations';
 import ReleaseWorkspace from './ReleaseWorkspace';
+import type { CurrentReleasePlan } from './models/CurrentReleasePlan';
 import { duplicateReleaseToNewSession } from './services/DuplicateRelease';
 import { getSprintResults, parseSprintResult, validateSprintResults, type SprintResult } from './models/SprintResult';
 import { createReleaseBackup, serializeReleaseBackup } from './services/ReleaseBackup';
@@ -132,6 +133,13 @@ export default function App() {
     dirtyRef.current = false;
     refresh();
   };
+  const saveCurrentPlan = (plan: CurrentReleasePlan) => {
+    if (!repository || !session) throw new Error('No active release or storage repository.');
+    const updated = persistWorkspaceCurrentPlan(repository, session, new Date().toISOString(), plan);
+    setSession(updated);
+    dirtyRef.current = false;
+    refresh();
+  };
   const establish = (inputs: ReleaseInputs, snapshot: EstablishedBaseline) => {
     if (!repository || !session) throw new Error('No active release or storage repository.');
     const updated = persistWorkspaceBaseline(repository, editWorkspaceSession(session, inputs), new Date().toISOString(), snapshot);
@@ -181,6 +189,7 @@ export default function App() {
       key={`${session.saved.id}:${workspaceEpoch}`}
       session={session}
       onSaveDraft={saveDraft}
+       onSaveCurrentPlan={saveCurrentPlan}
       onEstablishBaseline={establish}
       onDirtyChange={onDirtyChange}
       onRecordSprint={recordSprint}

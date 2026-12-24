@@ -7,9 +7,10 @@ import { buildDeliveryImpactChart } from './services/deliveryImpactChart';
 import type { DeliveryImpactEntry } from './models/DeliveryImpactEntry';
 import type { ImpactRegister } from './models/DeliveryImpactAudit';
 import { DeliveryImpactPanel } from './components/DeliveryImpactPanel';
+import type { CurrentReleasePlan } from './models/CurrentReleasePlan';
 import type { ReleaseInputs } from './models/ReleaseRecord';
 import type { WorkspaceSession } from './services/ReleaseWorkspaceOperations';
-import { hasUnsavedDraftChanges } from './services/ReleaseWorkspaceOperations';
+import { hasUnsavedDraftChanges, hasUnsavedCurrentPlanChanges } from './services/ReleaseWorkspaceOperations';
 import { getSprintResults, updateSprintResult, hasSprintResultChanges, type SprintResult } from './models/SprintResult';
 import { createDraftBaselineFormInput, parseDraftBaselineFormInput } from './models/DraftBaselineInput';
 import { createDraftHistoricalFormInput, parseDraftHistoricalFormInput } from './models/DraftHistoricalInput';
@@ -41,6 +42,7 @@ function SectionHeading({ eyebrow, title, description }: { eyebrow: string; titl
 export interface ReleaseWorkspaceProps {
   session: WorkspaceSession;
   onSaveDraft: (inputs: ReleaseInputs) => void | Promise<void>;
+  onSaveCurrentPlan: (plan: CurrentReleasePlan) => void | Promise<void>;
   onEstablishBaseline: (inputs: ReleaseInputs, baseline: EstablishedBaseline) => void | Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
   onRecordSprint: (pointsText: string, seDaysText: string, qaDaysText: string) => void | Promise<void>;
@@ -54,7 +56,7 @@ export interface ReleaseWorkspaceProps {
   onImpactCommit?: (before: ImpactRegister, after: ImpactRegister) => Promise<ImpactRegister>;
 }
 
-export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBaseline, onDirtyChange, onRecordSprint, onSaveActualChanges, impactCloudMode, impactRegister, impactPending, impactError, protectedImpactIds = [], onImpactCommit }: ReleaseWorkspaceProps) {
+export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPlan, onEstablishBaseline, onDirtyChange, onRecordSprint, onSaveActualChanges, impactCloudMode, impactRegister, impactPending, impactError, protectedImpactIds = [], onImpactCommit }: ReleaseWorkspaceProps) {
   const initial = session.committed;
   const savedResults = getSprintResults(session.saved);
   const savedActuals = session.saved.completedSprintPoints;
@@ -112,15 +114,19 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
     data, established?.release.scopeStoryPoints ?? validDraft.scopeStoryPoints,
     completedActuals, impactEntries,
   ), [data, established, validDraft.scopeStoryPoints, completedActuals, impactEntries]);
-  // Planning summary follows draft inputs until the BL is established, then uses its frozen assumptions.
+  // Preserve baseline capacity for reference; current capacity follows applied planning inputs.
   const baselineCapacity = useMemo(() => summarizeReleaseCapacity(
     established?.historical ?? validHistorical,
     established?.sprintMembers ?? validSprintMembers,
   ), [established, validHistorical, validSprintMembers]);
+  const currentCapacity = useMemo(() => summarizeReleaseCapacity(
+    established?.historical ?? validHistorical,
+    validSprintMembers,
+  ), [established, validHistorical, validSprintMembers]);
   // Presentation only: 5% tolerance does NOT alter SE/QA-constrained delivery forecasts.
   const capacityInsight = calculateCapacityBalanceInsight({
-    sePotentialStoryPointsPerSprint: baselineCapacity.se.potentialStoryPointsPerSprint,
-    qaPotentialStoryPointsPerSprint: baselineCapacity.qa.potentialStoryPointsPerSprint,
+    sePotentialStoryPointsPerSprint: currentCapacity.se.potentialStoryPointsPerSprint,
+    qaPotentialStoryPointsPerSprint: currentCapacity.qa.potentialStoryPointsPerSprint,
     historicalDeliveredStoryPoints: (established?.historical ?? validHistorical).deliveredStoryPoints,
     historicalSeEffectiveDays: (established?.historical ?? validHistorical).seEffectiveDays,
     historicalQaEffectiveDays: (established?.historical ?? validHistorical).qaEffectiveDays,
@@ -132,25 +138,33 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
     established?.historical ?? validHistorical,
     established?.sprintMembers ?? initial.sprintMembers,
   ), [established, validHistorical, initial.sprintMembers]);
-  const currentVelocity = baselineCapacity.realisticStoryPointsPerSprint;
+  const currentVelocity = currentCapacity.realisticStoryPointsPerSprint;
   const referenceVelocity = referenceCapacity.realisticStoryPointsPerSprint;
   const velocityDelta = currentVelocity === null || referenceVelocity === null
     ? null : currentVelocity - referenceVelocity;
   const velocityDeltaLabel = velocityDelta === null ? 'Not available'
     : Math.abs(velocityDelta) < 1e-9 ? 'No change'
     : `${velocityDelta > 0 ? '+' : ''}${formatStoryPoints(velocityDelta)} SP/sprint`;
-  const displayedRelease = established?.release ?? validDraft;
+  const displayedRelease = validDraft;
+  const baselineScope = established?.release.scopeStoryPoints ?? validDraft.scopeStoryPoints;
   const eligibility = getBaselineEstablishmentEligibility(form, validDraft, historicalForm, validHistorical, capacityForm, validSprintMembers);
   const currentInputs = useMemo<ReleaseInputs>(() => ({
     release: validDraft, historical: validHistorical, sprintMembers: validSprintMembers,
   }), [validDraft, validHistorical, validSprintMembers]);
-  const dirty = !established && (
-    hasUnsavedDraftChanges({ ...session, committed: currentInputs }) || !eligibility.allowed
-  );
+  const currentPlan: CurrentReleasePlan = {
+    scopeStoryPoints: validDraft.scopeStoryPoints,
+    variationPercent: validDraft.variationPercent,
+    sprintMembers: validSprintMembers,
+  };
+  const dirty = established
+    ? hasUnsavedCurrentPlanChanges(session, currentPlan) || !eligibility.allowed || editingCapacityMemberId !== null
+    : hasUnsavedDraftChanges({ ...session, committed: currentInputs }) || !eligibility.allowed;
   const actualPreviewDirty = hasSprintResultChanges(savedResults, actualPreview);
   const pendingSprintEntry = sprintPointsText.trim() !== '' || sprintSEText.trim() !== '' || sprintQAText.trim() !== '';
   const pendingSprintCorrection = editingSprintIndex !== null;
   const canEditActuals = session.persisted && !dirty;
+  const planEditingBlocked = saving || (established !== null && (!!impactPending || actualPreviewDirty || pendingSprintCorrection || pendingSprintEntry));
+  const canSaveCurrentPlan = !!established && session.persisted && dirty && eligibility.allowed && editingCapacityMemberId === null && !planEditingBlocked;
   const parseField = (text: string, label: string): number => {
     if (!text.trim() || !Number.isFinite(Number(text)) || Number(text) < 0) throw new Error(`${label} must be non-negative.`);
     return Number(text);
@@ -210,6 +224,20 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
     if (saving || established || !eligibility.allowed || actualPreviewDirty || pendingSprintCorrection) return;
     void runSave(() => onSaveDraft(currentInputs), () => setActionError(null), setActionError);
   };
+  const saveCurrentPlan = () => {
+    if (!canSaveCurrentPlan) return;
+    void runSave(() => onSaveCurrentPlan(currentPlan), () => setActionError(null), setActionError);
+  };
+  const discardCurrentPlan = () => {
+    if (!established || planEditingBlocked) return;
+    setForm(createDraftBaselineFormInput(session.committed.release));
+    setValidDraft({...session.committed.release});
+    setCapacityForm(createDraftSprintCapacityForm(session.committed.sprintMembers));
+    setValidSprintMembers(session.committed.sprintMembers.map(m => ({...m})));
+    setEditingCapacityMemberId(null);
+    setCapacityRowError(null);
+    setActionError(null);
+  };
   const establish = () => {
     if (saving || established || !eligibility.allowed || actualPreviewDirty || pendingSprintCorrection) return;
     void runSave(() => {
@@ -218,22 +246,22 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
     }, () => setActionError(null), setActionError);
   };
   const commitCapacity = (nextForm: typeof capacityForm = capacityForm) => {
-    if (established) return;
+    if (planEditingBlocked) return;
     const result = commitDraftSprintCapacityForm(nextForm, validSprintMembers);
     if (result.applied) setValidSprintMembers(result.members);
   };
   const updateCapacityMember = (id: string, field: 'name' | 'role' | 'availableDaysText' | 'productivityPercentText', value: string) => {
-    if (established) return;
+    if (planEditingBlocked) return;
     setCapacityForm(current => current.map(member => member.id === id ? {...member,[field]:value} : member));
   };
   const addCapacityMember = (role: 'SE' | 'QA') => {
-    if (established) return;
+    if (planEditingBlocked) return;
     const next = addDraftSprintMember(capacityForm, role);
     setCapacityForm(next);
     commitCapacity(next);
   };
   const removeCapacityMember = (id: string) => {
-    if (established) return;
+    if (planEditingBlocked) return;
     const next = removeDraftSprintMember(capacityForm, id);
     setCapacityForm(next);
     commitCapacity(next);
@@ -248,7 +276,8 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
   // Other controls can update the forecast immediately, but must never
   // accidentally commit a partially typed scope value.
   const updateForm = (nextForm: typeof form) => {
-    if (established) return;
+    if (planEditingBlocked) return;
+    if (established) nextForm = {...nextForm, releaseName: established.release.releaseName};
     setForm(nextForm);
     const next = parseDraftBaselineFormInput({
       ...nextForm,
@@ -257,7 +286,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
     if (next.config) setValidDraft(next.config);
   };
   const commitScope = () => {
-    if (established) return;
+    if (planEditingBlocked) return;
     const next = parseDraftBaselineFormInput(form);
     if (next.config) setValidDraft(next.config);
   };
@@ -268,7 +297,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
   const totalAllocation = capacityBuckets.reduce((sum,b)=>sum+b.percent,0);
   return <div className="app psp-release-workspace">
     <main className="container">
-      <div className="page-intro"><div><h1 aria-label={displayedRelease.releaseName}><HeadingHelp title={displayedRelease.releaseName}>Review the release baseline and track actual delivery. After establishment, BL assumptions and all three forecasts are locked.</HeadingHelp></h1></div><div className="sprint-pill"><span className="status-dot"/> Completed sprint {count}</div></div>
+      <div className="page-intro"><div><h1 aria-label={displayedRelease.releaseName}><HeadingHelp title={displayedRelease.releaseName}>Review the frozen baseline, edit current planning assumptions and track actual delivery.</HeadingHelp></h1></div><div className="sprint-pill"><span className="status-dot"/> Completed sprint {count}</div></div>
       <nav aria-label="Release workspace tabs" role="tablist" style={{display:'flex',gap:8,marginBottom:10,flexWrap:'wrap'}}>
         <button id="release-planning-tab" role="tab" type="button" aria-selected={workspaceTab === 'planning'} aria-controls="release-planning-panel" onClick={() => setWorkspaceTab('planning')}
           style={{padding:'7px 14px',borderRadius:8,border:'1px solid #cbd5e1',background:workspaceTab === 'planning' ? '#2563eb' : '#fff',color:workspaceTab === 'planning' ? '#fff' : '#334155',fontWeight:700,cursor:'pointer'}}>Release Planning</button>
@@ -278,21 +307,22 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
       <div role="tabpanel" id="release-planning-panel" aria-labelledby="release-planning-tab" hidden={workspaceTab !== 'planning'}>
       <section className="panel" aria-label="BL release configuration" style={{marginBottom:10}}>
         <details open={releaseConfigOpen} onToggle={event => setReleaseConfigOpen(event.currentTarget.open)} aria-label="Release configuration details">
-          <summary style={{cursor:'pointer',padding:'0',listStyle:'disclosure-closed',color:'#172b4d'}} title="Edit the scope, then leave the field (or press Enter) to update the three BL forecasts. Variation updates immediately. After establishing the baseline, inputs become read-only." aria-description="Edit scope, then leave the field or press Enter to apply. Variation updates immediately. Established baseline inputs are read-only.">
+          <summary style={{cursor:'pointer',padding:'0',listStyle:'disclosure-closed',color:'#172b4d'}} title="Edit the scope, then leave the field (or press Enter) to update the three BL forecasts. Variation updates immediately. After establishing the baseline, scope and variation update the current plan; original BL and release name stay locked." aria-description="Edit scope, then leave the field or press Enter to apply. Variation updates immediately. Established baseline is immutable; current planning inputs remain editable.">
             <span style={{fontWeight:700,fontSize:18}} className="psp-summary-help-icon">Release Configuration</span>
-            <span style={{display:'block',fontSize:12,color:'#64738b',marginTop:4}}>Scope: {formatStoryPoints(displayedRelease.scopeStoryPoints)} SP · Forecast variation: ±{displayedRelease.variationPercent}% · {established ? 'Established BL · Locked' : 'Draft BL'}</span>
+            <span style={{display:'block',fontSize:12,color:'#64738b',marginTop:4}}>Scope: {formatStoryPoints(displayedRelease.scopeStoryPoints)} SP · Forecast variation: ±{displayedRelease.variationPercent}% · {established ? 'Current plan · BL locked' : 'Draft BL'}</span>
           </summary>
           <div style={{paddingTop:10}}>
+          {established && <p style={{fontSize:12,color:'#64738b',margin:'0 0 8px'}}>Established BL: {formatStoryPoints(baselineScope)} SP · ±{established.release.variationPercent}%</p>}
         <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit, minmax(190px, 1fr))',gap:18,alignItems:'start'}}>
           <label style={{display:'grid',gap:7,fontSize:13,fontWeight:600}}>
             Release name
-            <input disabled={!!established} aria-label="Release name" type="text" value={form.releaseName} onChange={event => updateForm({...form,releaseName:event.target.value})}
+            <input disabled={!!established || saving} aria-label="Release name" type="text" value={form.releaseName} onChange={event => updateForm({...form,releaseName:event.target.value})}
               aria-invalid={!!parsed.errors.releaseName} style={{padding:'10px 12px',border:'1px solid #cbd5e1',borderRadius:8,font:'inherit',width:'100%',boxSizing:'border-box'}} />
             {parsed.errors.releaseName && <small role="alert" style={{color:'#b42318'}}>{parsed.errors.releaseName}</small>}
           </label>
           <label style={{display:'grid',gap:7,fontSize:13,fontWeight:600}}>
-            Draft release scope (SP)
-            <input disabled={!!established} aria-label="Draft release scope (SP)" type="number" min="0.01" step="any" value={form.scopeText} onChange={event => setForm(current => ({...current,scopeText:event.target.value}))}
+            {established ? 'Current release scope (SP)' : 'Draft release scope (SP)'}
+            <input disabled={planEditingBlocked} aria-label={established ? 'Current release scope (SP)' : 'Draft release scope (SP)'} type="number" min="0.01" step="any" value={form.scopeText} onChange={event => setForm(current => ({...current,scopeText:event.target.value}))}
               onBlur={commitScope}
               onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
               aria-invalid={!!parsed.errors.scopeText} style={{padding:'10px 12px',border:'1px solid #cbd5e1',borderRadius:8,font:'inherit',width:'100%',boxSizing:'border-box'}} />
@@ -300,12 +330,12 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
           </label>
           <label style={{display:'grid',gap:7,fontSize:13,fontWeight:600}}>
             Forecast variation: ±{form.variationPercent}%
-            <input disabled={!!established} aria-label="Forecast variation percentage" type="range" min="0" max="30" step="5" value={form.variationPercent}
+            <input disabled={planEditingBlocked} aria-label="Forecast variation percentage" type="range" min="0" max="30" step="5" value={form.variationPercent}
               onChange={event => updateForm({...form,variationPercent:Number(event.target.value)})} style={{width:'100%',margin:'13px 0'}} />
             <small style={{fontWeight:400,color:'#64738b'}}>0% to 30% · Default ±15%</small>
           </label>
         </div>
-        {!established && formHasErrors && <p role="alert" style={{margin:'8px 0 0',fontSize:12,color:'#b42318'}}>Invalid form input: the chart retains the last valid draft until all inputs are valid.</p>}
+        {formHasErrors && <p role="alert" style={{margin:'8px 0 0',fontSize:12,color:'#b42318'}}>Invalid form input: the last valid planning values are retained until all inputs are valid.</p>}
           </div>
         </details>
       </section>
@@ -316,14 +346,14 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
           <div className="psp-capacity-heading" style={{color:'#172b4d',marginBottom:6}}>
             <div className="psp-capacity-heading-row">
             <span style={{fontWeight:700,fontSize:18}}><HeadingHelp title="Future SE/QA Capacity">
-              <span><strong>{established ? 'Established BL · Locked' : 'Draft BL · Not established'} · Realistic velocity: {formatStoryPoints(currentVelocity)} SP/sprint · {capacityBalance}</strong></span>
+              <span><strong>{established ? 'Current plan · BL locked' : 'Draft BL · Not established'} · Realistic velocity: {formatStoryPoints(currentVelocity)} SP/sprint · {capacityBalance}</strong></span>
               <span>Configure planned available days <strong>per future sprint</strong> and individual productivity. Edit a member and select Apply row (✓) to apply changes. These are not historical effective days.</span>
               <span>ADS = Available days / sprint · PROD = Productivity (%) · SE = Software Engineer · QA = Quality Assurance</span>
-              <span>Save Draft to persist draft capacity. Zero delivery capacity means Not forecastable.</span>
+              <span>{established ? 'Save Changes to persist current capacity. Established BL is unchanged.' : 'Save Draft to persist draft capacity.'} Zero delivery capacity means Not forecastable.</span>
             </HeadingHelp></span>
             <button className="psp-capacity-toggle" type="button" aria-controls="psp-future-capacity-content" aria-expanded={teamCapacityOpen} aria-label={teamCapacityOpen ? 'Collapse Future SE/QA Capacity' : 'Expand Future SE/QA Capacity'} disabled={teamCapacityOpen && (editingCapacityMemberId !== null || capacityValidation.members === null)} onClick={() => setTeamCapacityOpen(open => !open)}>{teamCapacityOpen ? 'Collapse' : 'Expand'}</button>
             </div>
-            <span style={{display:'block',fontSize:12,color:'#64738b',marginTop:4}}>{established ? 'Established BL · Locked' : 'Draft BL · Not established'} · Realistic velocity: {formatStoryPoints(currentVelocity)} SP/sprint · {capacityBalance}</span>
+            <span style={{display:'block',fontSize:12,color:'#64738b',marginTop:4}}>{established ? 'Current plan · BL locked' : 'Draft BL · Not established'} · Realistic velocity: {formatStoryPoints(currentVelocity)} SP/sprint · {capacityBalance}</span>
           </div>
           <div id="psp-future-capacity-content" hidden={!teamCapacityOpen}>
         <div style={{display:'grid',gap:8}}>
@@ -333,7 +363,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
           </div>
           {capacityForm.map((member,index) => {
             const errors = capacityValidation.errors.members[String(index)] ?? {};
-            const editing = editingCapacityMemberId === member.id && !established;
+            const editing = editingCapacityMemberId === member.id;
             const compact: React.CSSProperties = {width:'100%',minWidth:0,boxSizing:'border-box',padding:'5px 3px',border:'1px solid #cbd5e1',borderRadius:5,font:'inherit',fontSize:12};
             return <div role="row" key={member.id} style={{display:'grid',gridTemplateColumns:'minmax(94px,1fr) 38px 49px 52px 65px',minWidth:326,gap:5,alignItems:'center',padding:'6px 4px',borderTop:'1px solid #e2e8f0'}}>
               <div role="cell" style={{minWidth:0}}>{editing ? <input type="text" aria-label={'Member name '+(index+1)} maxLength={20} value={member.name} style={compact} onChange={e=>updateCapacityMember(member.id,'name',e.target.value.slice(0,20))}/> : <span title={member.name} style={{display:'block',fontSize:12,whiteSpace:'nowrap',textOverflow:'ellipsis',overflow:'hidden'}}>{member.name}</span>}</div>
@@ -349,8 +379,8 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
                 }}>✓</button>
                 <button type="button" title="Cancel edit" aria-label={'Cancel edits for '+member.name} style={{padding:'3px 5px',border:'1px solid #cbd5e1',borderRadius:5,background:'#fff',cursor:'pointer'}} onClick={()=>{setCapacityForm(createDraftSprintCapacityForm(validSprintMembers));setEditingCapacityMemberId(null);setCapacityRowError(null);}}>✕</button>
               </> : <>
-                <button type="button" disabled={!!established} title="Edit member" aria-label={'Edit '+member.name} style={{padding:'3px 5px',border:'1px solid #cbd5e1',borderRadius:5,background:'#fff',cursor:'pointer'}} onClick={()=>{setEditingCapacityMemberId(member.id);setCapacityRowError(null);}}>✎</button>
-                <button type="button" disabled={!!established} title="Remove member" aria-label={'Remove '+member.name} style={{padding:'3px 5px',border:'1px solid #cbd5e1',borderRadius:5,background:'#fff',cursor:'pointer'}} onClick={()=>{if(window.confirm('Remove '+member.name+' from future capacity?'))removeCapacityMember(member.id);}}>🗑</button>
+                <button type="button" disabled={planEditingBlocked || editingCapacityMemberId !== null} title="Edit member" aria-label={'Edit '+member.name} style={{padding:'3px 5px',border:'1px solid #cbd5e1',borderRadius:5,background:'#fff',cursor:'pointer'}} onClick={()=>{setEditingCapacityMemberId(member.id);setCapacityRowError(null);}}>✎</button>
+                <button type="button" disabled={planEditingBlocked || editingCapacityMemberId !== null} title="Remove member" aria-label={'Remove '+member.name} style={{padding:'3px 5px',border:'1px solid #cbd5e1',borderRadius:5,background:'#fff',cursor:'pointer'}} onClick={()=>{if(window.confirm('Remove '+member.name+' from future capacity?'))removeCapacityMember(member.id);}}>🗑</button>
               </>}</div>
               {editing && (capacityRowError || Object.values(errors).some(Boolean)) && <div role="alert" style={{gridColumn:'1/-1',fontSize:11,color:'#b42318'}}>{capacityRowError ?? Object.values(errors).filter(Boolean).join(' · ')}</div>}
             </div>;
@@ -358,21 +388,22 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
         </div>
         </div>
         <div style={{display:'flex',gap:8,marginTop:8,flexWrap:'wrap'}}>
-          <button disabled={!!established} type="button" onClick={() => {if(editingCapacityMemberId===null) addCapacityMember('SE');}} style={{padding:'6px 10px',borderRadius:8,border:'1px solid #cbd5e1',background:'#f8fafc',cursor:'pointer'}}>+ Add SE</button>
-          <button disabled={!!established} type="button" onClick={() => {if(editingCapacityMemberId===null) addCapacityMember('QA');}} style={{padding:'6px 10px',borderRadius:8,border:'1px solid #cbd5e1',background:'#f8fafc',cursor:'pointer'}}>+ Add QA</button>
+          <button disabled={planEditingBlocked || editingCapacityMemberId !== null} type="button" onClick={() => {if(editingCapacityMemberId===null) addCapacityMember('SE');}} style={{padding:'6px 10px',borderRadius:8,border:'1px solid #cbd5e1',background:'#f8fafc',cursor:'pointer'}}>+ Add SE</button>
+          <button disabled={planEditingBlocked || editingCapacityMemberId !== null} type="button" onClick={() => {if(editingCapacityMemberId===null) addCapacityMember('QA');}} style={{padding:'6px 10px',borderRadius:8,border:'1px solid #cbd5e1',background:'#f8fafc',cursor:'pointer'}}>+ Add QA</button>
         </div>
         
-        {!established && capacityValidation.members === null && <p role="alert" style={{margin:'8px 0 0',fontSize:12,color:'#b42318'}}>
-          {capacityValidation.errors.form ?? 'Invalid future capacity: the graph keeps the last valid team configuration.'}
+        {capacityValidation.members === null && <p role="alert" style={{margin:'8px 0 0',fontSize:12,color:'#b42318'}}>
+          {capacityValidation.errors.form ?? 'Invalid future capacity: the last valid team configuration is retained.'}
         </p>}
           </div>
         </div>
         
       </section>
-      <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} onEntriesChange={setImpactEntries}
+      <DeliveryImpactPanel scopeStoryPoints={baselineScope} onEntriesChange={setImpactEntries}
         cloudMode={impactCloudMode} remoteRegister={impactRegister} remotePending={impactPending}
         remoteError={impactError} protectedEntryIds={protectedImpactIds} onCommit={onImpactCommit} />
       <section className="panel chart-panel psp-chart-pane" style={{gridColumn:'1 / -1'}}><SectionHeading eyebrow={established ? '01 / Established BL vs reality' : '01 / Draft BL vs reality'} title="Release burn-up" description="All three BL forecasts begin at Start and come from historical productivity and future per-sprint SE/QA capacity. Established BL lines never change with actuals. Dashed simulated lines use included delivery-impact assumptions from the last completed sprint. Cloud mode saves confirmed changes to Supabase." />
+        {established && <p style={{fontSize:12,color:'#64738b',margin:'0 0 6px'}}>BL chart and delivery-impact preview use established assumptions. Current Forecast chart integration is pending.</p>}
         {impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery) && <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',margin:'10px 0',fontSize:12}}>
           <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showAllSimulated} onChange={e => setShowAllSimulated(e.target.checked)}/> Show simulated optimistic and pessimistic</label>
           {impactChart.error ? <span role="alert" style={{color:'#b42318'}}>Simulation not applied: {impactChart.error}</span> :
@@ -381,7 +412,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
         <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><LineChart data={impactChart.chartData} margin={{top:16,right:16,bottom:12,left:0}}>
           <CartesianGrid stroke="#e8edf4" strokeDasharray="3 5" vertical={false}/>
           <XAxis dataKey="sprint" tickLine={false} axisLine={false} tick={{fill:'#64738b',fontSize:12}} dy={10}/>
-          <YAxis tickLine={false} axisLine={false} tick={{fill:'#64738b',fontSize:12}} width={42} domain={[0, Math.ceil(Math.max(displayedRelease.scopeStoryPoints, data.completed, 1) / 40) * 40]}/>
+          <YAxis tickLine={false} axisLine={false} tick={{fill:'#64738b',fontSize:12}} width={42} domain={[0, Math.ceil(Math.max(baselineScope, data.completed, 1) / 40) * 40]}/>
           <Tooltip contentStyle={{borderRadius:12,border:'1px solid #e0e6ef'}} />
           <Legend verticalAlign="bottom" height={32} wrapperStyle={{paddingTop:10,fontSize:12}} />
           <ReferenceLine x={count === 0 ? 'Start' : `S${count}`} stroke="#acb9cc" strokeDasharray="3 4" label={{value:'Now',fill:'#64738b',fontSize:12,position:'top'}}/>
@@ -399,8 +430,8 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
       </section>
       <section className="panel" aria-label="Capacity impact summary" style={{marginBottom:10}}><div aria-label="Capacity impact and forecast visibility">
           <div style={{fontWeight:700,fontSize:15,marginBottom:8}}><HeadingHelp title="Capacity impact · Forecast visibility">
-            <span>{established ? 'Frozen baseline assumptions. This capacity impact summary is read-only.' : 'Values update after valid member inputs are applied using Apply row (✓). The release burn-up chart uses the same applied inputs.'}</span>
-            <span>Capacity impact vs saved team setup isolates changes in future team capacity, keeping historical productivity constant. Save Draft is manual. Establish Baseline automatically saves the immutable snapshot. Saved releases can be reopened from Release Management.</span>
+            <span>{established ? `Current plan capacity. Established BL velocity: ${formatStoryPoints(baselineCapacity.realisticStoryPointsPerSprint)} SP/sprint. Completion below still uses the frozen BL.` : 'Values update after valid member inputs are applied using Apply row (✓). The release burn-up chart uses the same applied inputs.'}</span>
+            <span>Capacity impact vs saved team setup isolates changes in future team capacity, keeping historical productivity constant. Save Draft is manual. Establish Baseline automatically saves the immutable snapshot. Saved releases can be reopened from Release Management. After establishment, Save Changes persists only the current plan.</span>
           </HeadingHelp></div>
           <div className="capacity-impact-five" aria-label="Capacity impact metrics">
             <div aria-label="Capacity balance insight" title={capacityInsight.severity === 'balanced' ? 'Within 5% capacity tolerance' : 'Capacity difference by potential SP throughput'}
@@ -408,16 +439,16 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
             <Metric title="Capacity balance" value={capacityBalance} detail={formatCapacityGapPercent(capacityInsight.gapPercent)} />
             <div style={{fontSize:12,color:'#64738b',padding:'0 10px 8px',lineHeight:1.4}}>{formatCapacityShortfall(capacityInsight)}</div>
           </div>
-              <Metric title="SE potential throughput" value={`${formatStoryPoints(baselineCapacity.se.potentialStoryPointsPerSprint)} SP/sprint`} help="Historical SE productivity × planned SE effective days" />
-            <Metric title="QA potential throughput" value={`${formatStoryPoints(baselineCapacity.qa.potentialStoryPointsPerSprint)} SP/sprint`} help="Historical QA productivity × planned QA effective days" />
+              <Metric title="SE potential throughput" value={`${formatStoryPoints(currentCapacity.se.potentialStoryPointsPerSprint)} SP/sprint`} help="Historical SE productivity × planned SE effective days" />
+            <Metric title="QA potential throughput" value={`${formatStoryPoints(currentCapacity.qa.potentialStoryPointsPerSprint)} SP/sprint`} help="Historical QA productivity × planned QA effective days" />
             <Metric title="Forecasted realistic velocity" value={`${formatStoryPoints(currentVelocity)} SP/sprint`} help="Lower of SE and QA potential throughput" />
             
-            <Metric title="Expected realistic completion" value={formatFinish(data.forecastFinishes.realistic)} help={established ? 'Frozen BL completion forecast' : 'Calculated from applied Draft BL inputs'} />
+            <Metric title="Expected realistic completion" value={formatFinish(data.forecastFinishes.realistic)} detail={established ? "Frozen BL forecast" : undefined} help={established ? 'Frozen BL completion forecast' : 'Calculated from applied Draft BL inputs'} />
           </div>
-          {!established && <p role="status" style={{fontSize:12,color:'#475569',margin:'12px 0 0'}}>
-            <strong>Capacity impact vs saved team setup:</strong> {velocityDeltaLabel}.
-            {capacityValidation.members === null ? ' Pending capacity inputs are invalid; the chart and metrics still show the last valid configuration.' : ''}
-          </p>}
+          <p role="status" style={{fontSize:12,color:'#475569',margin:'12px 0 0'}}>
+            <strong>{established ? 'Capacity impact vs established BL:' : 'Capacity impact vs saved team setup:'}</strong> {velocityDeltaLabel}.
+            {capacityValidation.members === null ? ' Pending capacity inputs are invalid; metrics still show the last valid configuration.' : ''}
+          </p>
         </div>{!established && <><div aria-label="Baseline actions" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:16,flexWrap:'wrap',marginTop:16}}>
             <button type="button" disabled={saving || !eligibility.allowed || actualPreviewDirty || pendingSprintCorrection} onClick={saveDraft}
               style={{padding:'11px 18px',border:'1px solid #2563eb',borderRadius:8,color:'#2563eb',background:'#fff',fontWeight:700,cursor:eligibility.allowed?'pointer':'not-allowed'}}>
@@ -427,17 +458,20 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
               style={{padding:'11px 18px',border:0,borderRadius:8,background:eligibility.allowed?'#2563eb':'#94a3b8',color:'white',fontWeight:700,cursor:eligibility.allowed?'pointer':'not-allowed'}}>
               Establish Baseline
             </button>
-          </div></>}<div aria-label="Baseline status messages" style={{marginTop:8}}>
+          </div></>}{established && <div aria-label="Current plan actions" style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12}}>
+            <button type="button" disabled={!canSaveCurrentPlan} onClick={saveCurrentPlan} style={{padding:'9px 16px',border:0,borderRadius:8,background:canSaveCurrentPlan?'#2563eb':'#94a3b8',color:'#fff',fontWeight:700}}>Save Changes</button>
+            {dirty && <button type="button" disabled={planEditingBlocked} onClick={discardCurrentPlan} style={{padding:'9px 16px',border:'1px solid #cbd5e1',borderRadius:8,background:'#fff'}}>Discard Changes</button>}
+           </div>}<div aria-label="Baseline status messages" style={{marginTop:8}}>
           {!established && <p role="status" style={{fontSize:13,color:dirty?'#9a6700':'#166534',margin:'4px 0'}}>{dirty ? 'Unsaved changes' : 'All draft changes saved'}</p>}
           {saving && <p role="status" style={{fontSize:13,color:"#475569"}}>Saving…</p>}
           {actionError && <p role="alert" style={{fontSize:13,color:'#b42318',margin:'4px 0'}}>{actionError}</p>}
-          {!established && !eligibility.allowed && <p role="alert" style={{fontSize:13,color:'#b42318',margin:'4px 0'}}>{eligibility.reason}</p>}
-          {established && <strong role="status" style={{fontSize:13,color:'#166534'}}>Baseline established · Inputs locked</strong>}
+          {!eligibility.allowed && <p role="alert" style={{fontSize:13,color:'#b42318',margin:'4px 0'}}>{established ? eligibility.reason?.replace('before establishing BL', 'before saving the current plan') : eligibility.reason}</p>}
+          {established && <><strong role="status" style={{fontSize:13,color:'#166534'}}>Baseline established · Inputs locked</strong><span role="status" style={{fontSize:13,color:dirty?'#9a6700':'#166534',marginLeft:12}}>{dirty ? 'Unsaved current plan changes' : 'All current plan changes saved'}</span></>}
         </div></section>
       <section className="metric-grid" aria-label="Release metrics">
-        <Metric title="Release scope" value={`${formatStoryPoints(displayedRelease.scopeStoryPoints)} SP`} detail={established ? "Established BL scope" : "Editable draft scope"} />
+        <Metric title="Release scope" value={`${formatStoryPoints(displayedRelease.scopeStoryPoints)} SP`} detail={established ? "Current plan scope" : "Editable draft scope"} />
         <Metric title="Actual delivered" value={`${data.completed} SP`} detail={`${Math.round(100*data.completed/displayedRelease.scopeStoryPoints)}% of release scope`} />
-        <Metric title="Remaining backlog" value={`${data.remaining} SP`} help="Scope minus delivered" />
+        <Metric title="Remaining backlog" value={`${Math.max(0, displayedRelease.scopeStoryPoints - data.completed)} SP`} help="Current scope minus delivered (minimum zero)" />
         <Metric title="Against realistic plan" value={realGap === null ? 'N/A' : `${realGap > 0 ? '+' : ''}${formatStoryPoints(realGap)} SP`} detail={realGap === null ? 'BL forecast unavailable' : realGap >= 0 ? 'Ahead of BL' : 'Behind BL'} />
       </section>
       
@@ -470,7 +504,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onEstablishBase
           </button>
         </div>
         {(!session.persisted || dirty) && <p style={{fontSize:12,color:'#64738b'}}>
-          {session.persisted ? 'Save pending Draft BL changes before recording actuals.' : 'Save Draft or Establish Baseline before recording actuals.'}
+          {session.persisted ? (established ? 'Save or discard current plan changes before recording actuals.' : 'Save pending Draft BL changes before recording actuals.') : 'Save Draft or Establish Baseline before recording actuals.'}
         </p>}
         {sprintError && <p role="alert" style={{color:'#b42318'}}>{sprintError}</p>}
         {actualPreviewDirty && <div role="status" style={{padding:'12px 14px',margin:'12px 0',borderRadius:8,background:'#fff6dc',border:'1px solid #e7d3a2'}}>

@@ -5,8 +5,8 @@ const workspace = readFileSync(new URL('../src/ReleaseWorkspace.tsx',import.meta
 
 test('insight uses historical productivity and role potential throughput',()=>{
   assert.match(workspace,/calculateCapacityBalanceInsight\(\{/);
-  assert.match(workspace,/baselineCapacity\.se\.potentialStoryPointsPerSprint/);
-  assert.match(workspace,/baselineCapacity\.qa\.potentialStoryPointsPerSprint/);
+  assert.match(workspace,/currentCapacity\.se\.potentialStoryPointsPerSprint/);
+  assert.match(workspace,/currentCapacity\.qa\.potentialStoryPointsPerSprint/);
   assert.match(workspace,/historicalDeliveredStoryPoints:/);
   assert.match(workspace,/historicalSeEffectiveDays:/);
   assert.match(workspace,/historicalQaEffectiveDays:/);

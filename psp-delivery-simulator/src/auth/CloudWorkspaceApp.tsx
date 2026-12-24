@@ -3,6 +3,7 @@ import '../pspSidebar.css';
 import { identifyEnvironment } from '../services/EnvironmentIdentification';
 import '../pspWorkspacePicker.css';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { CurrentReleasePlan } from '../models/CurrentReleasePlan';
 import type { ReleaseInputs, ReleaseRecord } from '../models/ReleaseRecord';
 import { saveDraftRelease, establishRelease, replaceReleaseSprintResults } from '../models/ReleaseRecord';
 import type { EstablishedBaseline } from '../models/EstablishedBaseline';
@@ -15,7 +16,7 @@ import { ConsolidatedReleaseManagement } from '../components/ConsolidatedRelease
 import ReleaseWorkspace from '../ReleaseWorkspace';
 import { INITIAL_NAVIGATION, navigateToManagement, navigateToNewRelease, navigateToSavedRelease, reconcileDeletedRelease, type NavigationState } from '../navigation/ReleaseNavigation';
 import { duplicateReleaseToNewSession } from '../services/DuplicateRelease';
-import { editWorkspaceSession, hasUnsavedDraftChanges, newWorkspaceSession, type WorkspaceSession } from '../services/ReleaseWorkspaceOperations';
+import { editWorkspaceSession, hasUnsavedDraftChanges, hydrateWorkspaceSession, prepareWorkspaceCurrentPlanSave, newWorkspaceSession, type WorkspaceSession } from '../services/ReleaseWorkspaceOperations';
 import { RELEASE_SCHEMA_VERSION } from '../models/ReleaseRecord';
 import { PSP_BACKUP_FORMAT, PSP_BACKUP_VERSION, serializeReleaseBackup } from '../services/ReleaseBackup';
 import { parseReleaseCollection } from '../repositories/LocalStorageReleaseRepository';
@@ -129,7 +130,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
       const protectedIds = await impactRepository.findSharedImpactIds(id, impacts.entries.map(entry => entry.id));
       setProtectedImpactIds(protectedIds);
       setImpactRegister(impacts); setImpactError(null);
-      setSession({ saved: record, committed: structuredClone(record.draft), persisted: true });
+      setSession(hydrateWorkspaceSession(record));
       setEpoch(value => value + 1);
       dirtyRef.current = false;
       setNavigation(navigateToSavedRelease(id, [record]));
@@ -184,7 +185,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     const next = create(session);
     // Leave the UI/session unchanged until Supabase confirms the write.
     await repository.saveRelease(next);
-    setSession({ saved: next, committed: structuredClone(next.draft), persisted: true });
+    setSession(hydrateWorkspaceSession(next));
     if (!session.persisted) {
       // A newly saved release is now eligible for delivery-impact writes.
       // A failure to read impacts must NOT be reported as failure to save the release.
@@ -208,6 +209,8 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     const edited = editWorkspaceSession(active, inputs);
     return saveDraftRelease(active.saved, new Date().toISOString(), edited.committed);
   });
+  const saveCurrentPlan = (plan: CurrentReleasePlan) => persist(active =>
+    prepareWorkspaceCurrentPlanSave(active, new Date().toISOString(), plan));
   const establish = (inputs: ReleaseInputs, snapshot: EstablishedBaseline) => persist(active => {
     if (active.saved.baselineStatus !== 'draft') throw new Error('Baseline already established.');
     const edited = editWorkspaceSession(active, inputs);
@@ -340,7 +343,7 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
           </button>
         </section>}
         {!loading && navigation.tab === 'workspace' && session && <ReleaseWorkspace key={`${session.saved.id}:${epoch}`} session={session}
-          onSaveDraft={saveDraft} onEstablishBaseline={establish} onRecordSprint={recordSprint}
+          onSaveDraft={saveDraft} onSaveCurrentPlan={saveCurrentPlan} onEstablishBaseline={establish} onRecordSprint={recordSprint}
           onSaveActualChanges={correctSprint} onDirtyChange={value => { dirtyRef.current = value; }}
           impactCloudMode impactRegister={impactRegister} impactPending={pending}
           impactError={impactError} protectedImpactIds={protectedImpactIds}

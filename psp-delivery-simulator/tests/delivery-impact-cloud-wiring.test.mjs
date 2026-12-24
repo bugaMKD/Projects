@@ -8,7 +8,7 @@ const panel = read('../src/components/DeliveryImpactPanel.tsx');
 
 test('authenticated workspace loads the impact register before opening release', () => {
   assert.match(cloud, /const impacts = await impactRepository\.load\(id\)/);
-  assert.ok(cloud.indexOf('const impacts = await impactRepository.load(id)') < cloud.indexOf('setSession({ saved: record, committed:'));
+  assert.ok(cloud.indexOf('const impacts = await impactRepository.load(id)') < cloud.indexOf('setSession(hydrateWorkspaceSession(record))'));
   assert.match(cloud, /impactCloudMode impactRegister=\{impactRegister\}/);
 });
 

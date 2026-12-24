@@ -25,7 +25,7 @@ test('present SE QA role potential and realistic forecasted velocity', () => {
   assert.match(workspace, /title="SE potential throughput"/);
   assert.match(workspace, /title="QA potential throughput"/);
   assert.match(workspace, /title="Forecasted realistic velocity"/);
-  assert.match(workspace, /baselineCapacity\.realisticStoryPointsPerSprint/);
+  assert.match(workspace, /currentCapacity\.realisticStoryPointsPerSprint/);
 });
 test('completion references existing forecast rather than a new formula', () => {
   assert.match(workspace, /formatFinish\(data\.forecastFinishes\.realistic\)/);
@@ -35,9 +35,10 @@ test('draft comparison isolates member capacity changes with constant historical
   assert.match(workspace, /currentVelocity - referenceVelocity/);
   assert.match(workspace, /Capacity impact vs saved team setup/);
 });
-test('established BL freezes displayed capacity and hides draft delta', () => {
-  assert.match(workspace, /established \? 'Frozen baseline assumptions/);
-  assert.match(workspace, /\{!established && <p role="status"/);
+test('current capacity uses applied team while established BL capacity remains a reference', () => {
+  assert.match(workspace, /const currentCapacity = useMemo\(\(\) => summarizeReleaseCapacity\(\s*established\?\.historical \?\? validHistorical,\s*validSprintMembers/);
+  assert.match(workspace, /Capacity impact vs established BL:/);
+  assert.match(workspace, /Frozen BL forecast/);
 });
 test('labels equal positive capacity as balanced and zero as no delivery capacity', () => {
   assert.match(workspace, /calculateCapacityBalanceInsight\(\{/);

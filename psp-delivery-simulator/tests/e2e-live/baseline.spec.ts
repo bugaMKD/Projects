@@ -370,36 +370,73 @@ test.describe('E2E 2.0 - baseline configuration and establishment (DEV)', () => 
     await expect(card.getByText('Sprint 10', { exact: true })).toBeVisible();
   });
 
-  test('B06 - user reopens an established BL and sees the persisted immutable inputs and forecast', async ({ page }) => {
+  test('B06 - established BL stays frozen while the current plan is editable and persists', async ({ page }) => {
     const name = ownName('B06');
     await newDraft(page, name, 120);
     await editMember(page, 'SE capacity', 1, 8, 100);
-    // 8 SP/sprint; +/-20% = 9.6 and 6.4, all rounded up in sprint counts.
     await expectForecast(page, [9.6, 8, 6.4], [13, 15, 19]);
     await establish(page);
     await management(page);
     await page.reload();
     await openRelease(page, name);
     await expect(page.getByText('Baseline established · Inputs locked', { exact: true })).toBeVisible();
-    await page.getByRole('region', { name: 'BL release configuration', exact: true })
+    const openConfig = () => page.getByRole('region', { name: 'BL release configuration', exact: true })
       .getByText('Release Configuration', { exact: true }).click();
-    for (const [field, value] of [[nameField(page), name], [scopeField(page), '120'], [variationField(page), '20']] as const) {
-      await expect(field).toBeVisible();
-      await expect(field).toHaveValue(value);
-      await expect(field).toBeDisabled();
-    }
+    const currentScope = page.getByLabel('Current release scope (SP)', { exact: true });
+    const saveCurrent = page.getByRole('button', { name: 'Save Changes', exact: true });
+    await openConfig();
+    await expect(nameField(page)).toHaveValue(name);
+    await expect(nameField(page)).toBeDisabled();
+    await expect(currentScope).toHaveValue('120');
+    await expect(currentScope).toBeEnabled();
+    await expect(variationField(page)).toHaveValue('20');
+    await expect(variationField(page)).toBeEnabled();
     await expectHistory(page, [100, 100, 50], true);
     await expectMember(page, 'SE capacity', 'SE', '8', '100%');
     await expectMember(page, 'QA capacity', 'QA', '5', '100%');
-    for (const member of ['SE capacity', 'QA capacity']) {
-      await expect(memberButton(page, member, 'Edit')).toBeDisabled();
-      await expect(memberButton(page, member, 'Remove')).toBeDisabled();
-    }
-    await expect(page.getByRole('button', { name: '+ Add SE', exact: true })).toBeDisabled();
-    await expect(page.getByRole('button', { name: '+ Add QA', exact: true })).toBeDisabled();
     await expect(saveButton(page)).toHaveCount(0);
     await expect(establishButton(page)).toHaveCount(0);
+    await expect(saveCurrent).toBeDisabled();
     await expectForecast(page, [9.6, 8, 6.4], [13, 15, 19], true);
+
+    // Invalid and unapplied values cannot be saved.
+    await currentScope.fill('0');
+    await currentScope.press('Tab');
+    await expect(saveCurrent).toBeDisabled();
+    await currentScope.fill('150');
+    await currentScope.press('Tab');
+    await setVariation(page, 10);
+    await memberButton(page, 'QA capacity', 'Edit').click();
+    await expect(saveCurrent).toBeDisabled();
+    await page.getByLabel('Available days per sprint 2', { exact: true }).fill('3');
+    await memberButton(page, 'QA capacity', 'Apply changes for').click();
+    await expectMember(page, 'QA capacity', 'QA', '3', '100%');
+    await page.getByRole('button', { name: '+ Add SE', exact: true }).click();
+    await expectMember(page, 'SE 1', 'SE', '0', '100%');
+    await confirmAction(page, () => memberButton(page, 'SE 1', 'Remove').click(),
+      'Remove SE 1 from future capacity?', true);
+    await expect(memberRow(page, 'SE 1')).toHaveCount(0);
+    await expectCapacity(page, 8, 6, 6, 15);
+    await expectForecast(page, [9.6, 8, 6.4], [13, 15, 19], true);
+    await expect(page.getByLabel('Completed story points for next sprint')).toBeDisabled();
+    await expect(saveCurrent).toBeEnabled();
+    await saveCurrent.click();
+    await expect(page.getByText('All current plan changes saved', { exact: true })).toBeVisible(cloudWait);
+    await expect(managementButton(page)).toBeEnabled(cloudWait);
+    await management(page);
+    await openRelease(page, name);
+    await openConfig();
+    await expect(currentScope).toHaveValue('150');
+    await expect(variationField(page)).toHaveValue('10');
+    await expectMember(page, 'QA capacity', 'QA', '3', '100%');
+    await expectForecast(page, [9.6, 8, 6.4], [13, 15, 19], true);
+    await expectCapacity(page, 8, 6, 6, 15);
+    await expect(page.getByText('Established BL: 120 SP · ±20%')).toBeVisible();
+    await currentScope.fill('180');
+    await currentScope.press('Tab');
+    await page.getByRole('button', { name: 'Discard Changes', exact: true }).click();
+    await expect(currentScope).toHaveValue('150');
+    await expect(saveCurrent).toBeDisabled();
   });
 
   test('B07 - planning density, contextual help and independent capacity collapse', async ({ page }) => {
