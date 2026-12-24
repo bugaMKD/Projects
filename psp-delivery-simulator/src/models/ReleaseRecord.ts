@@ -201,7 +201,7 @@ export function saveCurrentPlan(record: ReleaseRecord, now: string, plan: Curren
     updatedAt: now,
     currentPlan: structuredClone(plan),
     completedSprintPoints: [...record.completedSprintPoints],
-    sprintResults: getSprintResults(record),
+    ...(record.sprintResults === undefined ? {} : { sprintResults: getSprintResults(record) }),
   };
 }
 

@@ -84,6 +84,14 @@ test('saving CF changes only currentPlan and timestamp; BL, actuals, name and hi
   assert.equal(saved.currentPlan.sprintMembers[0].availableDays, 8);
 });
 
+test('saving a current plan leaves a legacy actuals representation unchanged', () => {
+  const legacy = structuredClone(established());
+  delete legacy.sprintResults;
+  const saved = saveCurrentPlan(legacy, later, changedPlan());
+  assert.equal(Object.prototype.hasOwnProperty.call(saved, 'sprintResults'), false);
+  assert.deepEqual(saved.completedSprintPoints, [10, 15]);
+});
+
 test('draft plan cannot be saved as CF; invalid scope, variation, duplicate IDs and extra locked fields are rejected', () => {
   const draft = createDraftRelease('draft', now, inputs());
   const record = established();
