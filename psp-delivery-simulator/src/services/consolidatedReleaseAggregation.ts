@@ -1,5 +1,6 @@
 import type { ConsolidatedRelease } from '../models/ConsolidatedRelease';
-import type { ReleaseRecord } from '../models/ReleaseRecord';
+import { getCurrentPlan, getCurrentReleaseInputs, type ReleaseRecord } from '../models/ReleaseRecord';
+import { buildCurrentForecastDataset, type CurrentForecastDataset } from './currentForecastDataset';
 import type { DeliveryImpactEntry } from '../models/DeliveryImpactEntry';
 import { buildReleaseChartDataset, type ReleaseChartDataset, type ReleaseChartPoint } from './releaseChartData';
 import { buildEstablishedBaselineDataset } from './establishedBaselineDataset';
@@ -22,6 +23,10 @@ export type ScenarioValues = Record<ScenarioName, number | null>;
 export type CompletionSprints = Record<ScenarioName, number | null>;
 
 export interface ConsolidatedChartPoint extends ReleaseChartPoint {
+  currentScope: number;
+  currentOptimistic: number | null;
+  currentRealistic: number | null;
+  currentPessimistic: number | null;
   simulatedOptimistic: number | null;
   simulatedRealistic: number | null;
   simulatedPessimistic: number | null;
@@ -33,7 +38,11 @@ export interface ConsolidatedSourceResult {
   readonly scopeStoryPoints: number;
   readonly completedStoryPoints: number;
   readonly completedSprints: number;
+  readonly baselineScopeStoryPoints: number;
+  readonly baselineStatus: ReleaseRecord['baselineStatus'];
   readonly baseline: ReleaseChartDataset;
+  readonly currentForecast: CurrentForecastDataset | null;
+  readonly currentForecastError: string | null;
   readonly capacity: ReleaseCapacitySummary;
   readonly simulation: ReturnType<typeof buildDeliveryImpactChart>;
 }
@@ -57,6 +66,11 @@ export interface ConsolidatedReleaseDataset {
   readonly scopeStoryPoints: number;
   readonly completedStoryPoints: number;
   readonly remainingStoryPoints: number;
+  readonly baselineScopeStoryPoints: number;
+  readonly allEstablished: boolean;
+  readonly draftSourceCount: number;
+  readonly currentCompletionSprints: CompletionSprints | null;
+  readonly currentForecastError: string | null;
   readonly completedSprints: number;
   readonly capacity: ConsolidatedCapacitySummary;
   /** Sum of incremental actuals per aligned sprint, never cumulative inputs. */
@@ -133,19 +147,36 @@ export function aggregateConsolidatedRelease(
     throw new Error('Participating releases have different recorded sprint counts. Align and record each completed sprint (including 0 SP) before consolidating actuals.');
   }
   const completedSprints = actualCounts[0];
+  const draftSourceCount = ordered.filter(s => s.release.baselineStatus === 'draft').length;
+  const allEstablished = draftSourceCount === 0;
+  const allDraft = draftSourceCount === ordered.length;
   const sources: ConsolidatedSourceResult[] = ordered.map(({ release, impacts = [] }) => {
     const baseline = baselineFor(release);
-    const scope = release.baselineStatus === 'established'
-      ? release.establishedBaseline.release.scopeStoryPoints
-      : release.draft.release.scopeStoryPoints;
-    const simulation = buildDeliveryImpactChart(baseline, scope, release.completedSprintPoints, impacts);
-    const capacity = summarizeReleaseCapacity(
-      release.baselineStatus === 'established' ? release.establishedBaseline.historical : release.draft.historical,
-      release.baselineStatus === 'established' ? release.establishedBaseline.sprintMembers : release.draft.sprintMembers,
-    );
+    const inputs = getCurrentReleaseInputs(release);
+    const scope = inputs.release.scopeStoryPoints;
+    const baselineScopeStoryPoints = release.baselineStatus === 'established'
+      ? release.establishedBaseline.release.scopeStoryPoints : scope;
+    let currentForecast: CurrentForecastDataset | null = null;
+    let currentForecastError: string | null = null;
+    if (release.baselineStatus === 'established') {
+      try {
+        currentForecast = buildCurrentForecastDataset(release.establishedBaseline, getCurrentPlan(release), release.completedSprintPoints, impacts);
+        if (currentForecast.unavailableReason) {
+          currentForecastError = currentForecast.unavailableReason === 'no-capacity'
+            ? 'No forecastable capacity.' : 'Forecast horizon exceeded.';
+        }
+      } catch (cause) {
+        currentForecastError = cause instanceof Error ? cause.message : 'Unable to calculate Current Forecast.';
+      }
+    }
+    // Retain the legacy draft preview only for an entirely draft consolidation.
+    const simulation = buildDeliveryImpactChart(baseline, baselineScopeStoryPoints, release.completedSprintPoints, allDraft ? impacts : []);
+    const capacity = summarizeReleaseCapacity(inputs.historical, inputs.sprintMembers);
     return {
       releaseId: release.id,
-      releaseName: release.draft.release.releaseName,
+      releaseName: inputs.release.releaseName,
+      baselineStatus: release.baselineStatus,
+      baselineScopeStoryPoints, currentForecast, currentForecastError,
       scopeStoryPoints: scope,
       completedStoryPoints: baseline.completed,
       completedSprints,
@@ -161,18 +192,29 @@ export function aggregateConsolidatedRelease(
   const capacity: ConsolidatedCapacitySummary = {
     se: capacityRole('se'), qa: capacityRole('qa'),
     members: ordered.flatMap(s => {
-      const members = s.release.baselineStatus === 'established' ? s.release.establishedBaseline.sprintMembers : s.release.draft.sprintMembers;
+      const members = getCurrentReleaseInputs(s.release).sprintMembers;
       return members.map(member => ({ sourceReleaseId: s.release.id, member: { ...member } }));
     }),
   };
   const scopeStoryPoints = sources.reduce((sum, s) => sum + s.scopeStoryPoints, 0);
+  const baselineScopeStoryPoints = sources.reduce((sum, s) => sum + s.baselineScopeStoryPoints, 0);
+  const currentForecastError = allEstablished
+    ? sources.filter(s => s.currentForecastError).map(s => `${s.releaseName}: ${s.currentForecastError}`).join('; ') || null
+    : null;
+  // All sources must finish: overdelivery in A cannot offset unfinished scope in B.
+  const currentCompletionSprints: CompletionSprints | null = allEstablished
+    ? Object.fromEntries(SCENARIOS.map(name => {
+        const finishes = sources.map(s => s.currentForecast?.forecastFinishes[name] ?? null);
+        return [name, finishes.every(f => f !== null) ? Math.max(...finishes.map(f => f!)) : null];
+      })) as CompletionSprints
+    : null;
   const completedStoryPoints = sources.reduce((sum, s) => sum + s.completedStoryPoints, 0);
   const sprintActuals = Array.from({ length: completedSprints }, (_, i) =>
     ordered.reduce((sum, source) => sum + source.release.completedSprintPoints[i], 0));
   const cumulativeActuals = [0];
   for (const actual of sprintActuals) cumulativeActuals.push(cumulativeActuals.at(-1)! + actual);
 
-  const anyIncluded = ordered.some(s => includedImpacts(s.impacts ?? []).length > 0);
+  const anyIncluded = allDraft && ordered.some(s => includedImpacts(s.impacts ?? []).length > 0);
   const failing = sources.find(s => s.simulation.error !== null);
   const simulationError = failing ? `${failing.releaseName}: ${failing.simulation.error}` : null;
   const simulations = new Map<string, DeliveryImpactSimulationResult>();
@@ -193,6 +235,7 @@ export function aggregateConsolidatedRelease(
 
   const horizon = Math.max(completedSprints,
     ...sources.map(s => s.baseline.chartData.length - 1),
+    ...(allEstablished ? sources.map(s => (s.currentForecast?.chartData.length ?? 1) - 1) : []),
     ...(anyIncluded && !simulationError ? sources.map(s => {
       const simulation = simulations.get(s.releaseId);
       return simulation ? simulation.points.length - 1 : s.simulation.chartData.length - 1;
@@ -200,7 +243,17 @@ export function aggregateConsolidatedRelease(
 
   const chartData: ConsolidatedChartPoint[] = Array.from({ length: horizon + 1 }, (_, sprintNumber) => {
     const baselineScenarios = Object.fromEntries(SCENARIOS.map(name => [name, sumKnown(sources.map(s =>
-      baselineValue(s.baseline, s.scopeStoryPoints, sprintNumber, name)))])) as ScenarioValues;
+      baselineValue(s.baseline, s.baselineScopeStoryPoints, sprintNumber, name)))])) as ScenarioValues;
+    const current = (name: ScenarioName): number | null => {
+      if (!allEstablished || sprintNumber < completedSprints) return null;
+      const key = `current${name[0].toUpperCase()}${name.slice(1)}` as 'currentOptimistic' | 'currentRealistic' | 'currentPessimistic';
+      return sumKnown(sources.map(source => {
+        const cf = source.currentForecast;
+        if (!cf) return null;
+        if (sprintNumber < cf.chartData.length) return cf.chartData[sprintNumber][key];
+        return cf.forecastFinishes[name] !== null ? cf.chartData.at(-1)![key] : null;
+      }));
+    };
     const simulated = (name: ScenarioName): number | null => {
       if (!anyIncluded || simulationError || sprintNumber < completedSprints) return null;
       return sumKnown(sources.map(source => {
@@ -219,7 +272,11 @@ export function aggregateConsolidatedRelease(
     };
     return {
       sprintNumber, sprint: sprintNumber === 0 ? 'Start' : `S${sprintNumber}`,
-      scope: scopeStoryPoints,
+      scope: baselineScopeStoryPoints,
+      currentScope: scopeStoryPoints,
+      currentOptimistic: current('optimistic'),
+      currentRealistic: current('realistic'),
+      currentPessimistic: current('pessimistic'),
       optimistic: baselineScenarios.optimistic,
       realistic: baselineScenarios.realistic,
       pessimistic: baselineScenarios.pessimistic,
@@ -231,9 +288,9 @@ export function aggregateConsolidatedRelease(
   });
 
   const baselineCompletionSprints: CompletionSprints = {
-    optimistic: completionFromPoints(chartData, scopeStoryPoints, 'optimistic'),
-    realistic: completionFromPoints(chartData, scopeStoryPoints, 'realistic'),
-    pessimistic: completionFromPoints(chartData, scopeStoryPoints, 'pessimistic'),
+    optimistic: completionFromPoints(chartData, baselineScopeStoryPoints, 'optimistic'),
+    realistic: completionFromPoints(chartData, baselineScopeStoryPoints, 'realistic'),
+    pessimistic: completionFromPoints(chartData, baselineScopeStoryPoints, 'pessimistic'),
   };
   const simulatedCompletionSprints = anyIncluded && !simulationError ? {
     optimistic: completionFromPoints(chartData, scopeStoryPoints, 'simulatedOptimistic'),
@@ -243,7 +300,8 @@ export function aggregateConsolidatedRelease(
   return {
     consolidatedReleaseId: consolidated.id, name: consolidated.name,
     scopeStoryPoints, completedStoryPoints,
-    remainingStoryPoints: Math.max(0, scopeStoryPoints - completedStoryPoints),
+    baselineScopeStoryPoints, allEstablished, draftSourceCount, currentCompletionSprints, currentForecastError,
+    remainingStoryPoints: sources.reduce((sum, s) => sum + Math.max(0, s.scopeStoryPoints - s.completedStoryPoints), 0),
     completedSprints, capacity, sprintActuals, chartData,
     baselineCompletionSprints, simulatedCompletionSprints, simulationError, sources,
   };

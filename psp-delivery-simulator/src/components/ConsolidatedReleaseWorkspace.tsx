@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { ConsolidatedRelease } from '../models/ConsolidatedRelease';
 import type { ConsolidatedReleaseDataset, ConsolidatedSource } from '../services/consolidatedReleaseAggregation';
 import { aggregateConsolidatedRelease } from '../services/consolidatedReleaseAggregation';
@@ -22,7 +22,8 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
   const [dataset, setDataset] = useState<ConsolidatedReleaseDataset | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showScenarios, setShowScenarios] = useState(false);
+  const [showBLScenarios, setShowBLScenarios] = useState(false);
+  const [showCFScenarios, setShowCFScenarios] = useState(false);
   const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart');
 
   const load = useCallback(async (isActive: () => boolean) => {
@@ -57,8 +58,10 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
   }, [load]);
 
   const displaySimulation = dataset?.simulatedCompletionSprints !== null && dataset?.simulatedCompletionSprints !== undefined;
+  const displayCF = dataset?.allEstablished === true;
+  const scopeChanged = dataset != null && dataset.scopeStoryPoints !== dataset.baselineScopeStoryPoints;
   const chart = useMemo(() => dataset?.chartData ?? [], [dataset]);
-  const maxY = dataset ? Math.max(dataset.scopeStoryPoints, dataset.completedStoryPoints, 1) * 1.08 : 100;
+  const maxY = dataset ? Math.max(dataset.scopeStoryPoints, dataset.baselineScopeStoryPoints, dataset.completedStoryPoints, ...dataset.chartData.map(p => p.currentRealistic ?? 0), 1) * 1.08 : 100;
 
   return <section aria-label="Consolidated Release Workspace" style={{ ...card, display:'grid', gap:16, marginTop:18 }}>
     <div style={{ display:'flex', gap:12, flexWrap:'wrap', justifyContent:'space-between', alignItems:'center' }}>
@@ -76,16 +79,18 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(165px,1fr))',gap:12}} aria-label="Consolidated delivery metrics">
         {[
           ['Total scope', `${num(dataset.scopeStoryPoints)} SP`],
+          ...(scopeChanged ? [['BL scope', `${num(dataset.baselineScopeStoryPoints)} SP`]] : []),
           ['Actual delivered', `${num(dataset.completedStoryPoints)} SP`],
           ['Remaining', `${num(dataset.remainingStoryPoints)} SP`],
           ['Completed sprints', String(dataset.completedSprints)],
           ['BL realistic completion', sprint(dataset.baselineCompletionSprints.realistic)],
+          ...(displayCF ? [['CF realistic completion', sprint(dataset.currentCompletionSprints?.realistic ?? null)]] : []),
         ].map(([label,value]) => <div key={label} style={{border:'1px solid #e2e8f0',borderRadius:9,padding:12}}>
           <div style={{fontSize:12,color:'#64748b'}}>{label}</div><strong style={{fontSize:19}}>{value}</strong>
         </div>)}
       </div>
       <div style={{display:'flex',gap:15,flexWrap:'wrap',fontSize:13,color:'#42546e'}}>
-        <span>SE available: <strong>{num(dataset.capacity.se.futureAvailableDaysPerSprint)} days/sprint</strong></span>
+        <span title="Current saved team capacity (draft capacity for sources without an established BL)">SE available: <strong>{num(dataset.capacity.se.futureAvailableDaysPerSprint)} days/sprint</strong></span>
         <span>SE effective: <strong>{num(dataset.capacity.se.futureEffectiveDaysPerSprint)} days/sprint</strong></span>
         <span>QA available: <strong>{num(dataset.capacity.qa.futureAvailableDaysPerSprint)} days/sprint</strong></span>
         <span>QA effective: <strong>{num(dataset.capacity.qa.futureEffectiveDaysPerSprint)} days/sprint</strong></span>
@@ -99,10 +104,16 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
             style={{...button,background:viewMode === 'table' ? '#2767cf' : '#fff',color:viewMode === 'table' ? '#fff' : '#23364f',borderColor:viewMode === 'table' ? '#2767cf' : 'transparent'}}>Table View</button>
         </div>
         <label style={{display:'flex',gap:6,alignItems:'center',fontSize:12}}>
-          <input type="checkbox" checked={showScenarios} onChange={event => setShowScenarios(event.target.checked)} />
-          Show optimistic and pessimistic lines
+          <input type="checkbox" checked={showBLScenarios} onChange={event => setShowBLScenarios(event.target.checked)} />
+          Show BL optimistic and pessimistic
         </label>
+        {displayCF && <label style={{display:'flex',gap:6,alignItems:'center',fontSize:12}}>
+          <input type="checkbox" checked={showCFScenarios} onChange={event => setShowCFScenarios(event.target.checked)} />
+          Show CF optimistic and pessimistic
+        </label>}
       </div>
+      {dataset.draftSourceCount > 0 && <p style={{margin:0,fontSize:12,color:'#64748b'}}>BL includes {dataset.draftSourceCount} draft source(s). A combined CF requires all sources to establish their BL.</p>}
+      {dataset.currentForecastError && <p role="alert" style={{color:'#b42318'}}>Current Forecast unavailable: {dataset.currentForecastError}</p>}
       {dataset.simulationError && <p role="alert" style={{color:'#b42318'}}>Simulation unavailable: {dataset.simulationError}</p>}
       {displaySimulation && <p style={{margin:0,fontSize:13}}>Simulated realistic completion: <strong>{sprint(dataset.simulatedCompletionSprints?.realistic ?? null)}</strong></p>}
       {viewMode === 'chart' ? <div role="img" aria-label="Consolidated delivery burn-up chart" style={{height:390,minWidth:0}}>
@@ -112,30 +123,39 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
             <XAxis dataKey="sprint" tickLine={false} axisLine={false} tick={{fontSize:12}} />
             <YAxis domain={[0,maxY]} tickLine={false} axisLine={false} width={48} tick={{fontSize:12}} />
             <Tooltip /><Legend verticalAlign="bottom" height={34}/>
-            <Line name="Scope" dataKey="scope" stroke="#64748b" strokeDasharray="5 5" strokeWidth={2} dot={false} isAnimationActive={false}/>
-            <Line name="BL Realistic" dataKey="realistic" stroke="#3778e6" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>
-            {showScenarios && <Line name="BL Optimistic" dataKey="optimistic" stroke="#19986f" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
-            {showScenarios && <Line name="BL Pessimistic" dataKey="pessimistic" stroke="#d79b34" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
+            <ReferenceLine x={dataset.completedSprints === 0 ? 'Start' : `S${dataset.completedSprints}`} stroke="#acb9cc" strokeDasharray="3 4" label={{value:'Now',position:'top',fontSize:12}}/>
+            <Line name={scopeChanged ? 'BL scope' : 'Scope'} dataKey="scope" stroke="#dc2626" strokeDasharray={scopeChanged ? '2 5' : undefined} strokeLinecap="round" strokeWidth={2} dot={false} isAnimationActive={false}/>
+            {scopeChanged && <Line name="Current scope" dataKey="currentScope" stroke="#dc2626" strokeWidth={2} dot={false} isAnimationActive={false}/>}
+            <Line name="BL Realistic" dataKey="realistic" stroke="#3778e6" strokeDasharray={displayCF ? '2 5' : undefined} strokeLinecap="round" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>
+            {showBLScenarios && <Line name="BL Optimistic" dataKey="optimistic" stroke="#19986f" strokeDasharray={displayCF ? '2 5' : undefined} strokeLinecap="round" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
+            {showBLScenarios && <Line name="BL Pessimistic" dataKey="pessimistic" stroke="#d79b34" strokeDasharray={displayCF ? '2 5' : undefined} strokeLinecap="round" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
             <Line name="Actual delivered" dataKey="actual" stroke="#15213b" strokeWidth={3} dot={{r:2}} connectNulls={false} isAnimationActive={false}/>
+            {displayCF && <Line name="CF Realistic" dataKey="currentRealistic" stroke="#3778e6" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>}
+            {displayCF && showCFScenarios && <Line name="CF Optimistic" dataKey="currentOptimistic" stroke="#19986f" strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/>}
+            {displayCF && showCFScenarios && <Line name="CF Pessimistic" dataKey="currentPessimistic" stroke="#d79b34" strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/>}
             {displaySimulation && <Line name="Sim Realistic" dataKey="simulatedRealistic" stroke="#7c3aed" strokeDasharray="7 3" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>}
-            {displaySimulation && showScenarios && <Line name="Sim Optimistic" dataKey="simulatedOptimistic" stroke="#15803d" strokeDasharray="5 5" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
-            {displaySimulation && showScenarios && <Line name="Sim Pessimistic" dataKey="simulatedPessimistic" stroke="#b45309" strokeDasharray="5 5" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
+            {displaySimulation && showBLScenarios && <Line name="Sim Optimistic" dataKey="simulatedOptimistic" stroke="#15803d" strokeDasharray="5 5" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
+            {displaySimulation && showBLScenarios && <Line name="Sim Pessimistic" dataKey="simulatedPessimistic" stroke="#b45309" strokeDasharray="5 5" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
           </LineChart>
         </ResponsiveContainer>
       </div> : <div style={{overflowX:'auto',maxHeight:480,overflowY:'auto',border:'1px solid #dbe3ee',borderRadius:10}} role="region" aria-label="Consolidated delivery table" tabIndex={0}>
         <table style={{width:'100%',borderCollapse:'separate',borderSpacing:0,textAlign:'right',fontSize:13,fontVariantNumeric:'tabular-nums'}}>
           <thead><tr>
-            {([['sprint','Sprint'],['scope','Scope (SP)'],['actual','Actual (SP)'],['realistic','BL Realistic'],
-              ...(showScenarios ? [['optimistic','BL Optimistic'],['pessimistic','BL Pessimistic']] : []),
+            {([['sprint','Sprint'],['scope',scopeChanged ? 'BL scope (SP)' : 'Scope (SP)'],...(scopeChanged ? [['currentScope','Current scope (SP)']] : []),['actual','Actual (SP)'],['realistic','BL Realistic'],
+              ...(showBLScenarios ? [['optimistic','BL Optimistic'],['pessimistic','BL Pessimistic']] : []),
+              ...(displayCF ? [['currentRealistic','CF Realistic']] : []),
+              ...(displayCF && showCFScenarios ? [['currentOptimistic','CF Optimistic'],['currentPessimistic','CF Pessimistic']] : []),
               ...(displaySimulation ? [['simulatedRealistic','Sim Realistic']] : []),
-              ...(displaySimulation && showScenarios ? [['simulatedOptimistic','Sim Optimistic'],['simulatedPessimistic','Sim Pessimistic']] : [])
+              ...(displaySimulation && showBLScenarios ? [['simulatedOptimistic','Sim Optimistic'],['simulatedPessimistic','Sim Pessimistic']] : [])
             ] as [string,string][]).map(([key,label]) => <th key={key} scope="col" style={{position:'sticky',top:0,zIndex:1,background:'#f4f7fb',padding:'10px 12px',whiteSpace:'nowrap',borderBottom:'1px solid #cbd5e1',textAlign:key === 'sprint' ? 'left' : 'right'}}>{label}</th>)}
           </tr></thead>
           <tbody>{chart.map(point => <tr key={point.sprintNumber}>
-            {([['sprint',point.sprint],['scope',point.scope],['actual',point.actual],['realistic',point.realistic],
-              ...(showScenarios ? [['optimistic',point.optimistic],['pessimistic',point.pessimistic]] : []),
+            {([['sprint',point.sprint],['scope',point.scope],...(scopeChanged ? [['currentScope',point.currentScope]] : []),['actual',point.actual],['realistic',point.realistic],
+              ...(showBLScenarios ? [['optimistic',point.optimistic],['pessimistic',point.pessimistic]] : []),
+              ...(displayCF ? [['currentRealistic',point.currentRealistic]] : []),
+              ...(displayCF && showCFScenarios ? [['currentOptimistic',point.currentOptimistic],['currentPessimistic',point.currentPessimistic]] : []),
               ...(displaySimulation ? [['simulatedRealistic',point.simulatedRealistic]] : []),
-              ...(displaySimulation && showScenarios ? [['simulatedOptimistic',point.simulatedOptimistic],['simulatedPessimistic',point.simulatedPessimistic]] : [])
+              ...(displaySimulation && showBLScenarios ? [['simulatedOptimistic',point.simulatedOptimistic],['simulatedPessimistic',point.simulatedPessimistic]] : [])
             ] as [string,string | number | null][]).map(([key,value]) => <td key={key} style={{padding:'9px 12px',whiteSpace:'nowrap',borderBottom:'1px solid #e8edf4',textAlign:key === 'sprint' ? 'left' : 'right',fontWeight:key === 'sprint' ? 600 : 400}}>{typeof value === 'number' ? num(value) : value ?? '—'}</td>)}
           </tr>)}</tbody>
         </table>
@@ -143,17 +163,19 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
       <p style={{margin:0,fontSize:12,color:'#64748b'}}>Arithmetic roll-up of independent team forecasts. SP are not normalized between teams. Sources must maintain aligned sprints and nonoverlapping scope.</p>
       <h3 style={{margin:'8px 0 0'}}>Individual release breakdown</h3>
       <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse',textAlign:'left',fontSize:13}}>
-        <thead><tr>{['Release','Scope (SP)','Delivered (SP)','Remaining (SP)','BL realistic','Sprints'].map(h=><th key={h} style={{padding:9,borderBottom:'1px solid #dbe3ee'}}>{h}</th>)}</tr></thead>
+        <thead><tr>{['Release','BL scope (SP)','Current scope (SP)','Delivered (SP)','Remaining (SP)','BL realistic','CF realistic','Sprints'].map(h=><th key={h} style={{padding:9,borderBottom:'1px solid #dbe3ee'}}>{h}</th>)}</tr></thead>
         <tbody>{dataset.sources.map(source => <tr key={source.releaseId}>
           <td style={{padding:9,borderBottom:'1px solid #e2e8f0'}}>{source.releaseName}</td>
+          <td style={{padding:9}}>{num(source.baselineScopeStoryPoints)}</td>
           <td style={{padding:9}}>{num(source.scopeStoryPoints)}</td>
           <td style={{padding:9}}>{num(source.completedStoryPoints)}</td>
           <td style={{padding:9}}>{num(Math.max(0,source.scopeStoryPoints-source.completedStoryPoints))}</td>
           <td style={{padding:9}}>{sprint(source.baseline.forecastFinishes.realistic)}</td>
+          <td style={{padding:9}} title={source.currentForecastError ?? undefined}>{source.baselineStatus === 'draft' ? 'Draft' : sprint(source.currentForecast?.forecastFinishes.realistic ?? null)}</td>
           <td style={{padding:9}}>{source.completedSprints}</td>
         </tr>)}</tbody>
       </table></div>
-      <p style={{margin:0,fontSize:12,color:'#64748b'}}>Read-only V3 iteration: edits must be made in the individual release. Shared dependency editing is planned for a later iteration.</p>
+      <p style={{margin:0,fontSize:12,color:'#64748b'}}>Read-only outlook. Edit current scope and capacity in individual releases; manage impacts in Delivery Impacts.</p>
     </>}
   </section>;
 }

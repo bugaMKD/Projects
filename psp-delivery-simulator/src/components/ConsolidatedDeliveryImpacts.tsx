@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ConsolidatedRelease } from '../models/ConsolidatedRelease';
-import type { ReleaseRecord } from '../models/ReleaseRecord';
+import { getCurrentReleaseInputs, type ReleaseRecord } from '../models/ReleaseRecord';
 import type { ImpactRegister } from '../models/DeliveryImpactAudit';
 import { DeliveryImpactPanel } from './DeliveryImpactPanel';
 import { SupabaseReleaseRepository } from '../repositories/SupabaseReleaseRepository';
@@ -164,7 +164,7 @@ export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
         const source = sources.get(releaseId);
         if (!source || !repositories.current.has(releaseId)) throw new Error(`Source release ${releaseId} needs refresh.`);
         return { releaseId, releaseName: source.release.draft.release.releaseName,
-          scopeStoryPoints: source.release.establishedBaseline?.release.scopeStoryPoints ?? source.release.draft.release.scopeStoryPoints,
+          scopeStoryPoints: getCurrentReleaseInputs(source.release).release.scopeStoryPoints,
           register: source.register };
       });
       const changes = prepareSharedImpact({ action, impactId: id, targets, draft,
@@ -197,9 +197,7 @@ export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
   const editSharedDraft = <K extends keyof ImpactEntryDraft>(key: K, value: ImpactEntryDraft[K]) =>
     setSharedDraft(current => ({ ...current, [key]: value }));
   const selected = sources?.get(selectedId);
-  const scope = selected ? selected.release.baselineStatus === 'established'
-    ? selected.release.establishedBaseline.release.scopeStoryPoints
-    : selected.release.draft.release.scopeStoryPoints : 0;
+  const scope = selected ? getCurrentReleaseInputs(selected.release).release.scopeStoryPoints : 0;
 
   return <section aria-label="Consolidated Delivery Impacts" style={{display:'grid',gap:16}}>
     <div style={{...card,display:'flex',gap:12,alignItems:'center',justifyContent:'space-between',flexWrap:'wrap'}}>

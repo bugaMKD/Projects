@@ -253,12 +253,13 @@ async function expectMetric(page: Page, label: string, value: string) {
   const item = metrics(page).getByText(label, { exact: true }).locator('..');
   await expect(item.getByText(value, { exact: true })).toBeVisible(cloudWait);
 }
-async function expectOutlook(page: Page, scope: number, actual: number, count: number, finish: number) {
+async function expectOutlook(page: Page, scope: number, actual: number, count: number, finish: number, cfFinish = finish) {
   await expectMetric(page, 'Total scope', scope + ' SP');
   await expectMetric(page, 'Actual delivered', actual + ' SP');
   await expectMetric(page, 'Remaining', (scope - actual) + ' SP');
   await expectMetric(page, 'Completed sprints', String(count));
   await expectMetric(page, 'BL realistic completion', 'Sprint ' + finish);
+  await expectMetric(page, 'CF realistic completion', 'Sprint ' + cfFinish);
   await expect(overview(page).getByRole('alert')).toHaveCount(0);
 }
 async function showTable(page: Page) {
@@ -417,16 +418,20 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
       }
     }
     await expect(overview(page).getByRole('img',{name:'Consolidated delivery burn-up chart'})).toBeVisible();
-    await expectBreakdown(page,a,['60','0','60','Sprint 6','0']);
-    await expectBreakdown(page,b,['100','0','100','Sprint 10','0']);
+    await expectBreakdown(page,a,['60','60','0','60','Sprint 6','Sprint 6','0']);
+    await expectBreakdown(page,b,['100','100','0','100','Sprint 10','Sprint 10','0']);
     await showTable(page);
-    await expectTableRow(page,'Start',['160','0','0']);
-    await expectTableRow(page,'S6',['160','—','120']);
+    await expectTableRow(page,'Start',['160','0','0','0']);
+    await expectTableRow(page,'S6',['160','—','120','120']);
     // A is capped at 60 after S6; B continues at 10 SP/sprint.
-    await expectTableRow(page,'S8',['160','—','140']);
-    await expectTableRow(page,'S10',['160','—','160']);
-    await overview(page).getByRole('checkbox',{name:'Show optimistic and pessimistic lines'}).check();
-    await expectTableRow(page,'S5',['160','—','100','120','80']);
+    await expectTableRow(page,'S8',['160','—','140','140']);
+    await expectTableRow(page,'S10',['160','—','160','160']);
+    await overview(page).getByRole('checkbox',{name:'Show BL optimistic and pessimistic'}).check();
+    await expectTableRow(page,'S5',['160','—','100','120','80','100']);
+    await overview(page).getByRole('checkbox',{name:'Show CF optimistic and pessimistic'}).check();
+    await expectTableRow(page,'S5',['160','—','100','120','80','100','120','80']);
+    await overview(page).getByRole('checkbox',{name:'Show BL optimistic and pessimistic'}).uncheck();
+    await expectTableRow(page,'S5',['160','—','100','100','120','80']);
     await overview(page).getByRole('button',{name:'Chart View',exact:true}).click();
     await expect(overview(page).getByRole('img',{name:'Consolidated delivery burn-up chart'})).toBeVisible();
   });
@@ -445,16 +450,16 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
     await recordActual(page,2,0,10,5);
     await management(page);
     await openConsolidated(page,joint);
-    await expectOutlook(page,160,20,2,10);
-    await expectBreakdown(page,a,['60','15','45','Sprint 6','2']);
-    await expectBreakdown(page,b,['100','5','95','Sprint 10','2']);
+    await expectOutlook(page,160,20,2,10,12);
+    await expectBreakdown(page,a,['60','60','15','45','Sprint 6','Sprint 7','2']);
+    await expectBreakdown(page,b,['100','100','5','95','Sprint 10','Sprint 12','2']);
     await showTable(page);
-    await expectTableRow(page,'S1',['160','12','20']);
-    await expectTableRow(page,'S2',['160','20','40']);
-    await expectTableRow(page,'S3',['160','—','60']);
+    await expectTableRow(page,'S1',['160','12','20','—']);
+    await expectTableRow(page,'S2',['160','20','40','20']);
+    await expectTableRow(page,'S3',['160','—','60','40']);
   });
 
-  test('E04 - user creates a shared impact and combined simulation applies it once per owning release', async ({ page }) => {
+  test('E04 - user creates a shared impact and combined CF applies it once per owning release', async ({ page }) => {
     const a = ownName('E04 A'), b = ownName('E04 B');
     await createSource(page,a,100);
     await createSource(page,b,100);
@@ -479,8 +484,8 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
     await expect(shared(page).getByText('Shared supplier delay',{exact:true})).toHaveCount(1);
     await expectSharedRows(page,'Shared supplier delay',[a,b],'50% affected');
     await tab(page,'Delivery Overview').click();
-    await expectOutlook(page,200,0,0,10);
-    await expect(overview(page).getByText('Simulated realistic completion: Sprint 12',{exact:true})).toBeVisible(cloudWait);
+    await expectOutlook(page,200,0,0,10,12);
+    await expect(overview(page).getByText('Simulated realistic completion:',{exact:false})).toHaveCount(0);
     await showTable(page);
     // Both teams lose 5 SP/sprint for four sprints, then resume 10 SP/sprint each.
     await expectTableRow(page,'S2',['200','—','40','20']);
@@ -496,7 +501,7 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
     await createSource(page,b,100,[5]);
     const joint = ownJoint('E05');
     await createConsolidated(page,joint,[a,b]);
-    await expectOutlook(page,160,12,1,10);
+    await expectOutlook(page,160,12,1,10,11);
     await back(page).click();
     await showIndividual(page);
     await openRelease(page,a);
@@ -505,13 +510,13 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
     await savePreview(page);
     await management(page);
     await openConsolidated(page,joint);
-    await expectOutlook(page,160,16,1,10);
-    await expectBreakdown(page,a,['60','11','49','Sprint 6','1']);
-    await expectBreakdown(page,b,['100','5','95','Sprint 10','1']);
+    await expectOutlook(page,160,16,1,10,11);
+    await expectBreakdown(page,a,['60','60','11','49','Sprint 6','Sprint 6','1']);
+    await expectBreakdown(page,b,['100','100','5','95','Sprint 10','Sprint 11','1']);
     await showTable(page);
-    await expectTableRow(page,'S1',['160','16','20']);
+    await expectTableRow(page,'S1',['160','16','20','16']);
     await overview(page).getByRole('button',{name:'Refresh outlook',exact:true}).click();
-    await expectOutlook(page,160,16,1,10);
+    await expectOutlook(page,160,16,1,10,11);
   });
 
   test('E06 - user edits consolidated membership and name and saved configuration survives reload', async ({ page }) => {
@@ -549,7 +554,7 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
     await createSource(page,b,100,[5]);
     const joint = ownJoint('E07');
     await createConsolidated(page,joint,[a,b]);
-    await expectOutlook(page,160,12,1,10);
+    await expectOutlook(page,160,12,1,10,11);
     await back(page).click();
     await deleteConsolidated(page,joint);
     await page.reload();
@@ -559,10 +564,37 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
     await showIndividual(page);
     for (const [name,scope,points,finishes] of [[a,60,7,[5,6,8]],[b,100,5,[9,10,13]]] as const) {
       await openRelease(page,name);
-      await expect(scopeField(page)).toHaveValue(String(scope));
+      await expect(page.getByLabel('Current release scope (SP)',{exact:true})).toHaveValue(String(scope));
       await expectForecast(page,[12,10,8],finishes,true);
       await expect(sprintRow(page,1).getByRole('cell').nth(1)).toHaveText(points + ' SP');
       await management(page);
     }
   });
+  test('E08 - saved current scope changes roll-up without rewriting BL', async ({ page }) => {
+    const a=ownName('E08 A'), b=ownName('E08 B');
+    await createSource(page,a,60);
+    await createSource(page,b,100);
+    const joint=ownJoint('E08');
+    await createConsolidated(page,joint,[a,b]);
+    await expectOutlook(page,160,0,0,10);
+    await back(page).click();
+    await showIndividual(page);
+    await openRelease(page,a);
+    const currentScope=page.getByLabel('Current release scope (SP)',{exact:true});
+    if (!(await currentScope.isVisible())) await page.getByRole('region',{name:'BL release configuration',exact:true})
+      .getByText('Release Configuration',{exact:true}).click();
+    await currentScope.fill('140');
+    await currentScope.press('Tab');
+    await page.getByRole('button',{name:'Save Changes',exact:true}).click();
+    await expect(page.getByText('All current plan changes saved',{exact:true})).toBeVisible(cloudWait);
+    await management(page);
+    await openConsolidated(page,joint);
+    await expectOutlook(page,240,0,0,10,14);
+    await expectMetric(page,'BL scope','160 SP');
+    await expectBreakdown(page,a,['60','140','0','140','Sprint 6','Sprint 14','0']);
+    await showTable(page);
+    await expectTableRow(page,'S10',['160','240','—','160','200']);
+    await expectTableRow(page,'S14',['160','240','—','160','240']);
+  });
+
 });

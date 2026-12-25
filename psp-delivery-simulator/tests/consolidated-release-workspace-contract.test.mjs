@@ -10,7 +10,7 @@ test('read-only consolidated workspace loads individual saved releases and authe
   assert.doesNotMatch(component,/\.saveRelease\(|\.apply\(|\.update\(/);
 });
 test('combined forecast and individual breakdown are shown separately', () => {
-  for (const term of ['Combined burn-up','Individual release breakdown','BL Realistic','Actual delivered','Sim Realistic','Scope']) assert.ok(component.includes(term), term);
+  for (const term of ['Combined burn-up','Individual release breakdown','BL Realistic','Actual delivered','CF Realistic','Scope']) assert.ok(component.includes(term), term);
 });
 test('source management retains composition editor and adds a read-only delivery viewer', () => {
   assert.match(management,/ConsolidatedReleaseWorkspace/);

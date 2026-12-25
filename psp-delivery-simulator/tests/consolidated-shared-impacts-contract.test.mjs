@@ -37,3 +37,10 @@ test('Iteration 6: selectable teams and shared edit in consolidated UI', () => {
   assert.match(panel, /protectedEntryIds/);
   assert.match(panel, /isProtected\(entry\.id\)/);
 });
+
+test('shared and individual impact editors validate against saved current scope', () => {
+  const ui = read('components/ConsolidatedDeliveryImpacts.tsx');
+  assert.match(ui, /scopeStoryPoints: getCurrentReleaseInputs\(source.release\).release.scopeStoryPoints/);
+  assert.match(ui, /const scope = selected \? getCurrentReleaseInputs\(selected.release\).release.scopeStoryPoints/);
+  assert.match(ui, /scopeStoryPoints=\{scope\}/);
+});

@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aggregateConsolidatedRelease } from '../src/services/consolidatedReleaseAggregation.ts';
-import { createDraftRelease, establishRelease } from '../src/models/ReleaseRecord.ts';
+import { createDraftRelease, establishRelease, getCurrentPlan, saveCurrentPlan } from '../src/models/ReleaseRecord.ts';
 import { establishBaseline } from '../src/models/EstablishedBaseline.ts';
 import { buildReleaseChartDataset } from '../src/services/releaseChartData.ts';
+import { buildCurrentForecastDataset } from '../src/services/currentForecastDataset.ts';
 
 const date = '2026-11-30T10:00:00.000Z';
 const config = {id:'c1', name:'Joint release', sourceReleaseIds:['A','B']};
@@ -115,4 +116,73 @@ test('no impacts produces no simulated overlay',()=>{
   assert.equal(result.simulationError,null);
   assert.equal(result.simulatedCompletionSprints,null);
   assert.ok(result.chartData.every(p=>p.simulatedRealistic===null));
+});
+
+test('established roll-up matches standalone CF with current scope, variation, capacity and impact',()=>{
+  const original=scenario('A',{established:true,scope:100});
+  const a=saveCurrentPlan(original,date,{...getCurrentPlan(original),scopeStoryPoints:130,variationPercent:20,
+    sprintMembers:getCurrentPlan(original).sprintMembers.map(m=>({...m,availableDays:m.availableDays/2}))});
+  const b=scenario('B',{established:true,scope:75,actuals:[3,5]});
+  const impacts=[impact('delay',{start:2,end:4,deliveryAffectedPercent:50})];
+  const before=JSON.stringify([a,b,impacts]);
+  const r=joint(a,b,impacts);
+  const singleA=buildCurrentForecastDataset(a.establishedBaseline,getCurrentPlan(a),a.completedSprintPoints,impacts);
+  const singleB=buildCurrentForecastDataset(b.establishedBaseline,getCurrentPlan(b),b.completedSprintPoints);
+  assert.equal(r.baselineScopeStoryPoints,175);
+  assert.equal(r.scopeStoryPoints,205);
+  assert.equal(r.capacity.se.futureAvailableDaysPerSprint,18);
+  assert.equal(r.chartData[0].currentRealistic,null);
+  assert.equal(r.chartData[2].currentRealistic,23);
+  for(const [scenario,key] of [['optimistic','currentOptimistic'],['realistic','currentRealistic'],['pessimistic','currentPessimistic']]){
+    assert.equal(r.currentCompletionSprints[scenario],Math.max(singleA.forecastFinishes[scenario],singleB.forecastFinishes[scenario]));
+    for(const point of r.chartData.slice(2)) near(point[key], [singleA,singleB].reduce((sum,cf)=>sum+(cf.chartData[point.sprintNumber]??cf.chartData.at(-1))[key],0));
+  }
+  assert.deepEqual(r.baselineCompletionSprints,joint(original,b).baselineCompletionSprints);
+  assert.equal(r.simulatedCompletionSprints,null);
+  assert.equal(JSON.stringify([a,b,impacts]),before);
+});
+
+test('overdelivery cannot conceal unfinished scope or advance combined completion',()=>{
+  const original=scenario('A',{established:true,scope:100,actuals:[80,30]});
+  const a=saveCurrentPlan(original,date,{...getCurrentPlan(original),scopeStoryPoints:50});
+  const b=scenario('B',{established:true,scope:100,actuals:[0,0]});
+  const r=joint(a,b);
+  assert.equal(r.completedStoryPoints,110);
+  assert.equal(r.remainingStoryPoints,100);
+  assert.equal(r.chartData[2].currentRealistic,110);
+  assert.equal(r.currentCompletionSprints.realistic,r.sources[1].currentForecast.forecastFinishes.realistic);
+  assert.ok(r.chartData.find(p=>p.currentRealistic>=150).sprintNumber<r.currentCompletionSprints.realistic);
+});
+
+test('invalid future impact keeps BL and actuals, prevents a misleading combined CF',()=>{
+  const a=scenario('A',{established:true}), b=scenario('B',{established:true});
+  const r=joint(a,b,[impact('one',{start:2,end:4}),impact('two',{start:3,end:5})]);
+  assert.match(r.currentForecastError,/A: Overlapping impact periods/);
+  assert.equal(r.currentCompletionSprints.realistic,null);
+  assert.ok(r.chartData.every(p=>p.currentRealistic===null));
+  assert.equal(r.chartData[2].actual,30);
+  assert.equal(typeof r.chartData[3].realistic,'number');
+});
+test('legacy established plans get CF without an impact, expired impacts do not change CF',()=>{
+  const a=scenario('A',{established:true}),b=scenario('B',{established:true});
+  const base=joint(a,b);
+  assert.ok(base.currentCompletionSprints.realistic);
+  assert.deepEqual(joint(a,b,[impact('old',{start:0,end:2})]).currentCompletionSprints,base.currentCompletionSprints);
+});
+test('mixed draft and established releases do not publish a partial consolidated CF',()=>{
+  const r=joint(scenario('A',{established:true}),scenario('B'));
+  assert.equal(r.draftSourceCount,1);
+  assert.equal(r.currentCompletionSprints,null);
+  assert.equal(r.simulatedCompletionSprints,null);
+  assert.ok(r.sources[0].currentForecast);
+  assert.ok(r.chartData.every(p=>p.currentRealistic===null));
+});
+test('zero capacity is explicit and does not invent combined completion',()=>{
+  const a=scenario('A',{established:true}),b=scenario('B',{established:true});
+  const zero=saveCurrentPlan(a,date,{...getCurrentPlan(a),sprintMembers:getCurrentPlan(a).sprintMembers.map(m=>({...m,availableDays:0}))});
+  const r=joint(zero,b);
+  assert.match(r.currentForecastError,/A: No forecastable capacity/);
+  assert.equal(r.currentCompletionSprints.realistic,null);
+  assert.equal(r.chartData[2].currentRealistic,30);
+  assert.equal(r.chartData[3].currentRealistic,null);
 });
