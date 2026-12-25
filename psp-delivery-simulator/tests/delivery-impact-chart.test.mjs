@@ -77,7 +77,8 @@ test('Step 4 chart wiring preserves original lines and actuals', () => {
   const workspace=readFileSync(new URL('../src/ReleaseWorkspace.tsx',import.meta.url),'utf8');
   const panel=readFileSync(new URL('../src/components/DeliveryImpactPanel.tsx',import.meta.url),'utf8');
   assert.match(workspace,/buildDeliveryImpactChart\(/);
-  assert.match(workspace,/combineCurrentForecastAndImpactPreview\(currentForecast, impactChart\)/);
+  assert.match(workspace,/established \? null : buildDeliveryImpactChart\(/);
+  assert.match(workspace,/buildCurrentForecastDataset\(established, currentPlan, completedActuals, forecastImpactEntries\)/);
   assert.match(workspace,/data=\{chartData\}/);
   for (const name of ['BL Optimistic','BL Realistic','BL Pessimistic','Actual delivered','Sim Realistic','Sim Optimistic','Sim Pessimistic']) {
     assert.ok(workspace.includes(`name="${name}"`),`Missing ${name}`);

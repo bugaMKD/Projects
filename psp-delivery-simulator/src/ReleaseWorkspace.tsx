@@ -5,7 +5,6 @@ import { capacityBuckets } from './mockData';
 import { buildReleaseChartDataset } from './services/releaseChartData';
 import { buildDeliveryImpactChart } from './services/deliveryImpactChart';
 import { buildCurrentForecastDataset } from './services/currentForecastDataset';
-import { combineCurrentForecastAndImpactPreview } from './services/workspaceForecastChart';
 import type { DeliveryImpactEntry } from './models/DeliveryImpactEntry';
 import type { ImpactRegister } from './models/DeliveryImpactAudit';
 import { DeliveryImpactPanel } from './components/DeliveryImpactPanel';
@@ -114,9 +113,9 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
   const data = useMemo(() => established
     ? buildEstablishedBaselineDataset(established, completedActuals)
     : draftData!, [established, completedActuals, draftData]);
-  const impactChart = useMemo(() => buildDeliveryImpactChart(
-    data, established?.release.scopeStoryPoints ?? validDraft.scopeStoryPoints,
-    completedActuals, impactEntries,
+  // Draft releases retain their existing preview, because no CF exists before establishment.
+  const impactChart = useMemo(() => established ? null : buildDeliveryImpactChart(
+    data, validDraft.scopeStoryPoints, completedActuals, impactEntries,
   ), [data, established, validDraft.scopeStoryPoints, completedActuals, impactEntries]);
   // Preserve baseline capacity for reference; current capacity follows applied planning inputs.
   const baselineCapacity = useMemo(() => summarizeReleaseCapacity(
@@ -160,22 +159,24 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
     variationPercent: validDraft.variationPercent,
     sprintMembers: validSprintMembers,
   }), [validDraft, validSprintMembers]);
+  // In cloud mode use only confirmed register data; a missing register must not
+  // masquerade as a forecast with zero impacts.
+  const forecastImpactEntries = impactCloudMode ? impactRegister?.entries : impactEntries;
   const { dataset: currentForecast, error: currentForecastError } = useMemo(() => {
     if (!established) return { dataset: null, error: null };
+    if (!forecastImpactEntries) return { dataset: null, error: 'Delivery impacts have not loaded. Reopen the release to retry.' };
     try {
-      return { dataset: buildCurrentForecastDataset(established, currentPlan, completedActuals), error: null };
+      return { dataset: buildCurrentForecastDataset(established, currentPlan, completedActuals, forecastImpactEntries), error: null };
     } catch (cause) {
       return { dataset: null, error: cause instanceof Error ? cause.message : 'Unable to calculate Current Forecast.' };
     }
-  }, [established, currentPlan, completedActuals]);
-  const chartData = useMemo(() => currentForecast
-    ? combineCurrentForecastAndImpactPreview(currentForecast, impactChart)
-    : impactChart.chartData, [currentForecast, impactChart]);
+  }, [established, currentPlan, completedActuals, forecastImpactEntries]);
+  const chartData = currentForecast?.chartData ?? impactChart?.chartData ?? data.chartData.map(point => ({ ...point, currentScope: displayedRelease.scopeStoryPoints }));
   const expectedRealisticCompletion = established
     ? currentForecast?.forecastFinishes.realistic ?? null
     : data.forecastFinishes.realistic;
   const scopeChanged = !!established && baselineScope !== displayedRelease.scopeStoryPoints;
-  const hasIncludedImpacts = impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery);
+  const hasIncludedImpacts = !established && impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery);
   const dirty = established
     ? hasUnsavedCurrentPlanChanges(session, currentPlan) || !eligibility.allowed || editingCapacityMemberId !== null
     : hasUnsavedDraftChanges({ ...session, committed: currentInputs }) || !eligibility.allowed;
@@ -419,18 +420,18 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
         </div>
         
       </section>
-      <DeliveryImpactPanel scopeStoryPoints={baselineScope} onEntriesChange={setImpactEntries}
+      <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} planningLocked={!!established && dirty} onEntriesChange={setImpactEntries}
         cloudMode={impactCloudMode} remoteRegister={impactRegister} remotePending={impactPending}
         remoteError={impactError} protectedEntryIds={protectedImpactIds} onCommit={onImpactCommit} />
-      <section className="panel chart-panel psp-chart-pane" style={{gridColumn:'1 / -1'}}><SectionHeading eyebrow={established ? '01 / Established BL · Current Forecast · Actuals' : '01 / Draft BL vs reality'} title="Release burn-up" description="Established BL lines are frozen and dotted. Current Forecast (CF) uses matching scenario colours and solid lines, and begins at Now and uses actual delivery, current scope, variation and applied team capacity. Show or hide each forecast's optimistic and pessimistic lines independently. The temporary simulated lines still represent the BL-based delivery-impact preview." />
+      <section className="panel chart-panel psp-chart-pane" style={{gridColumn:'1 / -1'}}><SectionHeading eyebrow={established ? '01 / Established BL · Current Forecast · Actuals' : '01 / Draft BL vs reality'} title="Release burn-up" description="Established BL lines are frozen and dotted. Current Forecast (CF) uses matching scenario colours and solid lines, and begins at Now and uses actual delivery, current scope, variation and applied team capacity. Show or hide each forecast's optimistic and pessimistic lines independently. Included delivery-impact windows after Now are integrated into CF. Before establishment the draft retains its separate impact preview." />
         {established && <div aria-label="Forecast visibility" style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',margin:'4px 0 6px',fontSize:12}}>
           <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showBLScenarios} onChange={e => setShowBLScenarios(e.target.checked)}/> Show BL optimistic and pessimistic</label>
           <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showCFScenarios} onChange={e => setShowCFScenarios(e.target.checked)}/> Show CF optimistic and pessimistic</label>
         </div>}
         {currentForecastError && <p role="alert" style={{fontSize:12,color:'#b42318'}}>Current Forecast unavailable: {currentForecastError}</p>}
         {currentForecast?.unavailableReason && <p role="status" style={{fontSize:12,color:'#9a6700'}}>CF not forecastable: {currentForecast.unavailableReason === 'no-capacity' ? 'No delivery capacity.' : 'Forecast exceeds the safe sprint horizon.'}</p>}
-        {hasIncludedImpacts && <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',margin:'6px 0',fontSize:12}}>
-          {established && <span style={{color:'#64738b'}}>Legacy BL impact preview · CF excludes impacts for now.</span>}
+        {established && !!currentForecast?.includedImpactCount && <p role="status" style={{fontSize:12,color:'#64738b',margin:'4px 0'}}>CF includes {currentForecast.includedImpactCount} delivery impact{currentForecast.includedImpactCount === 1 ? '' : 's'} with future windows.</p>}
+        {hasIncludedImpacts && impactChart && <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',margin:'6px 0',fontSize:12}}>
           <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showAllSimulated} onChange={e => setShowAllSimulated(e.target.checked)}/> Show simulated optimistic and pessimistic</label>
           {impactChart.error ? <span role="alert" style={{color:'#b42318'}}>Simulation not applied: {impactChart.error}</span> :
             <span role="status">Simulated realistic completion: {formatFinish(impactChart.completionSprints?.realistic ?? null)} · {impactCloudMode ? 'Supabase-backed outlook' : 'Session preview (not saved)'}</span>}
@@ -443,16 +444,16 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
           <Legend verticalAlign="bottom" wrapperStyle={{paddingTop:6,fontSize:12}} />
           <ReferenceLine x={count === 0 ? 'Start' : `S${count}`} stroke="#acb9cc" strokeDasharray="3 4" label={{value:'Now',fill:'#64738b',fontSize:12,position:'top'}}/>
           <Line name={scopeChanged ? 'BL scope' : 'Release scope'} type="linear" dataKey="scope" stroke="#dc2626" strokeWidth={2} strokeDasharray={scopeChanged ? '2 5' : undefined} strokeLinecap="round" dot={false} isAnimationActive={false}/>
-          {scopeChanged && currentForecast && <Line name="Current scope" type="linear" dataKey="currentScope" stroke="#dc2626" strokeWidth={2} dot={false} isAnimationActive={false}/>}
+          {scopeChanged && <Line name="Current scope" type="linear" dataKey="currentScope" stroke="#dc2626" strokeWidth={2} dot={false} isAnimationActive={false}/>}
           {(!established || showBLScenarios) && <Line name="BL Optimistic" type="linear" dataKey="optimistic" stroke="#19986f" strokeWidth={2.5} strokeDasharray={established ? '2 5' : undefined} strokeLinecap="round" dot={false} isAnimationActive={false}/>}
           <Line name="BL Realistic" type="linear" dataKey="realistic" stroke="#3778e6" strokeWidth={2.5} strokeDasharray={established ? '2 5' : undefined} strokeLinecap="round" dot={false} isAnimationActive={false}/>
           {(!established || showBLScenarios) && <Line name="BL Pessimistic" type="linear" dataKey="pessimistic" stroke="#d79b34" strokeWidth={2.5} strokeDasharray={established ? '2 5' : undefined} strokeLinecap="round" dot={false} isAnimationActive={false}/>}
           {currentForecast && <Line name="CF Realistic" type="linear" dataKey="currentRealistic" stroke="#3778e6" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>}
           {currentForecast && showCFScenarios && <Line name="CF Optimistic" type="linear" dataKey="currentOptimistic" stroke="#19986f" strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/>}
           {currentForecast && showCFScenarios && <Line name="CF Pessimistic" type="linear" dataKey="currentPessimistic" stroke="#d79b34" strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/>}
-          {hasIncludedImpacts && !impactChart.error && <Line name="Sim Realistic" type="linear" dataKey="simulatedRealistic" stroke={established ? '#64748b' : '#7c3aed'} strokeWidth={3} strokeDasharray={established ? '2 4' : '7 3'} dot={false} connectNulls={false} isAnimationActive={false}/>}
-          {hasIncludedImpacts && !impactChart.error && showAllSimulated && <Line name="Sim Optimistic" type="linear" dataKey="simulatedOptimistic" stroke="#15803d" strokeWidth={2} strokeDasharray="5 5" dot={false} connectNulls={false} isAnimationActive={false}/>}
-          {hasIncludedImpacts && !impactChart.error && showAllSimulated && <Line name="Sim Pessimistic" type="linear" dataKey="simulatedPessimistic" stroke="#b45309" strokeWidth={2} strokeDasharray="5 5" dot={false} connectNulls={false} isAnimationActive={false}/>}
+          {hasIncludedImpacts && impactChart && !impactChart.error && <Line name="Sim Realistic" type="linear" dataKey="simulatedRealistic" stroke="#7c3aed" strokeWidth={3} strokeDasharray="7 3" dot={false} connectNulls={false} isAnimationActive={false}/>}
+          {hasIncludedImpacts && impactChart && !impactChart.error && showAllSimulated && <Line name="Sim Optimistic" type="linear" dataKey="simulatedOptimistic" stroke="#15803d" strokeWidth={2} strokeDasharray="5 5" dot={false} connectNulls={false} isAnimationActive={false}/>}
+          {hasIncludedImpacts && impactChart && !impactChart.error && showAllSimulated && <Line name="Sim Pessimistic" type="linear" dataKey="simulatedPessimistic" stroke="#b45309" strokeWidth={2} strokeDasharray="5 5" dot={false} connectNulls={false} isAnimationActive={false}/>}
           <Line name="Actual delivered" type="linear" dataKey="actual" stroke="#15213b" strokeWidth={3.5} dot={{r:3.5,fill:'#15213b',strokeWidth:1}} connectNulls={false} isAnimationActive={false}/>
         </LineChart></ResponsiveContainer></div>
       </section>
@@ -460,7 +461,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
       </section>
       <section className="panel" aria-label="Capacity impact summary" style={{marginBottom:10}}><div aria-label="Capacity impact and forecast visibility">
           <div style={{fontWeight:700,fontSize:15,marginBottom:8}}><HeadingHelp title="Capacity impact · Forecast visibility">
-            <span>{established ? `Current plan capacity. Established BL velocity: ${formatStoryPoints(baselineCapacity.realisticStoryPointsPerSprint)} SP/sprint. Completion below uses CF; the established BL remains a reference.` : 'Values update after valid member inputs are applied using Apply row (✓). The release burn-up chart uses the same applied inputs.'}</span>
+            <span>{established ? `Current plan capacity. Established BL velocity: ${formatStoryPoints(baselineCapacity.realisticStoryPointsPerSprint)} SP/sprint. Completion below uses CF, including future delivery-impact windows; the established BL remains a reference.` : 'Values update after valid member inputs are applied using Apply row (✓). The release burn-up chart uses the same applied inputs.'}</span>
             <span>Capacity impact vs saved team setup isolates changes in future team capacity, keeping historical productivity constant. Save Draft is manual. Establish Baseline automatically saves the immutable snapshot. Saved releases can be reopened from Release Management. After establishment, Save Changes persists only the current plan.</span>
           </HeadingHelp></div>
           <div className="capacity-impact-five" aria-label="Capacity impact metrics">
@@ -471,9 +472,9 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
           </div>
               <Metric title="SE potential throughput" value={`${formatStoryPoints(currentCapacity.se.potentialStoryPointsPerSprint)} SP/sprint`} help="Historical SE productivity × planned SE effective days" />
             <Metric title="QA potential throughput" value={`${formatStoryPoints(currentCapacity.qa.potentialStoryPointsPerSprint)} SP/sprint`} help="Historical QA productivity × planned QA effective days" />
-            <Metric title="Forecasted realistic velocity" value={`${formatStoryPoints(currentVelocity)} SP/sprint`} help="Lower of SE and QA potential throughput" />
+            <Metric title="Forecasted realistic velocity" value={`${formatStoryPoints(currentVelocity)} SP/sprint`} help="Lower of SE and QA potential throughput, before time-bound delivery impacts affect the forecast." />
             
-            <Metric title="Expected realistic completion" value={formatFinish(expectedRealisticCompletion)} detail={established ? `CF · BL: ${formatFinish(data.forecastFinishes.realistic)}` : undefined} help={established ? 'Current Forecast from Now, before delivery-impact integration. Frozen BL forecast shown for comparison.' : 'Calculated from applied Draft BL inputs'} />
+            <Metric title="Expected realistic completion" value={formatFinish(expectedRealisticCompletion)} detail={established ? `CF · BL: ${formatFinish(data.forecastFinishes.realistic)}` : undefined} help={established ? 'Current Forecast from Now includes future delivery-impact windows. Frozen BL forecast shown for comparison.' : 'Calculated from applied Draft BL inputs'} />
           </div>
           <p role="status" style={{fontSize:12,color:'#475569',margin:'12px 0 0'}}>
             <strong>{established ? 'Capacity impact vs established BL:' : 'Capacity impact vs saved team setup:'}</strong> {velocityDeltaLabel}.
@@ -580,7 +581,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
             {label:'BL Pessimistic',sprint:data.forecastFinishes.pessimistic,rate:data.scenarioThroughputs.pessimistic,color:'#d79b34'}
           ].map(f=><div className="forecast-row" key={f.label}><span className="forecast-dot" style={{background:f.color}}/><span className="forecast-name">{f.label}</span><span className="forecast-rate">{formatStoryPoints(f.rate)} SP/sprint</span><strong>{formatFinish(f.sprint)}</strong></div>)}</div>
           {established && <div aria-label="Current Forecast scenarios" style={{marginTop:12}}>
-            <h3 style={{fontSize:15,marginBottom:4}}><HeadingHelp title="Current Forecast completion">From Now using actual delivery and applied current planning assumptions. Delivery impacts will be integrated in the next iteration.</HeadingHelp></h3>
+            <h3 style={{fontSize:15,marginBottom:4}}><HeadingHelp title="Current Forecast completion">From Now using actual delivery, applied current planning assumptions and included future delivery impacts. SP/sprint rates show nominal team capacity before time-bound impacts.</HeadingHelp></h3>
             <div className="forecast-rows">{[
               {label:'CF Optimistic',sprint:currentForecast?.forecastFinishes.optimistic ?? null,rate:currentForecast?.scenarioThroughputs.optimistic ?? null,color:'#19986f'},
               {label:'CF Realistic',sprint:currentForecast?.forecastFinishes.realistic ?? null,rate:currentForecast?.scenarioThroughputs.realistic ?? null,color:'#3778e6'},

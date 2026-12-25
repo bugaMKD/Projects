@@ -1,4 +1,6 @@
 import { isValidCurrentReleasePlan, type CurrentReleasePlan } from '../models/CurrentReleasePlan';
+import type { DeliveryImpactEntry } from '../models/DeliveryImpactEntry';
+import { simulateDeliveryImpact } from './deliveryImpactSimulation';
 import type { EstablishedBaseline } from '../models/EstablishedBaseline';
 import { buildEstablishedBaselineDataset } from './establishedBaselineDataset';
 import { calculateSprintForecastScenarios } from './forecastScenarios';
@@ -23,15 +25,18 @@ export interface CurrentForecastDataset {
   scenarioThroughputs: ReleaseChartDataset['scenarioThroughputs'];
   forecastStatus: ReleaseChartDataset['forecastStatus'];
   unavailableReason: 'no-capacity' | 'horizon-exceeded' | null;
+  /** Included, non-archived windows with some time remaining after Now. */
+  includedImpactCount: number;
 }
 
 /**
- * Current Forecast (CF), before delivery-impact integration.
+ * Current Forecast (CF), including the agreed future delivery-impact windows.
  * - Reuse frozen historical productivity, with current scope, capacity and variation.
  * - Anchor all CF scenarios at completed actual delivery at the last completed sprint.
  * - Historical chart points are actuals and BL only; CF is null before Now.
  * - BL curves and original scope are copied from the established snapshot, never recalculated.
  * - Current scope is today's target, not a reconstructed scope history.
+ * - Only included, non-archived impact windows after Now affect CF. Resolution status is independent.
  * - Completion uses absolute sprint numbers, not the number of future sprints.
  * - If current scope is already met or exceeded, finish at Now; never reduce delivered SP.
  * - Zero capacity or excessive forecast horizon does not invent a completion date.
@@ -41,6 +46,7 @@ export function buildCurrentForecastDataset(
   baseline: EstablishedBaseline,
   plan: CurrentReleasePlan,
   completedSprintPoints: readonly number[],
+  impactEntries: readonly DeliveryImpactEntry[] = [],
 ): CurrentForecastDataset {
   if (!isValidCurrentReleasePlan(plan)) throw new Error('Invalid current release plan.');
   const bl = buildEstablishedBaselineDataset(baseline, completedSprintPoints);
@@ -49,6 +55,7 @@ export function buildCurrentForecastDataset(
   if (!Number.isFinite(completed)) throw new Error('Cumulative actual delivery must be finite.');
   const scopeStoryPoints = plan.scopeStoryPoints;
   const remaining = Math.max(0, scopeStoryPoints - completed);
+  const includedImpacts = remaining > 0 ? impactEntries.filter(e => !e.isDeleted && e.isAffectingDelivery && e.end > nowSprint) : [];
   const scenarios = calculateSprintForecastScenarios(baseline.historical, plan.sprintMembers, plan.variationPercent);
   const scenarioThroughputs = {
     optimistic: scenarios.optimisticStoryPointsPerSprint,
@@ -79,6 +86,47 @@ export function buildCurrentForecastDataset(
       }],
     };
   }
+  // Retain the validated unimpacted generator for the no-impact case. Apply
+  // future windows to CURRENT rates and scope, never to the baseline snapshot.
+  if (forecast.status === 'forecastable' && includedImpacts.length > 0) {
+    const throughput = includedImpacts.filter(e => e.mechanism === 'throughput');
+    const blocked = includedImpacts.filter(e => e.mechanism === 'blockedScope');
+    if (blocked.length > 1) throw new Error('Multiple blocked-scope assumptions need a team-agreed combined scope. Use one combined blocked-scope entry.');
+    if (blocked.some(e => e.blockedStoryPoints !== null && e.blockedStoryPoints > scopeStoryPoints)) {
+      throw new Error('Blocked scope exceeds the current release scope. Edit or exclude the impact before forecasting.');
+    }
+    const impacted = simulateDeliveryImpact({
+      scopeStoryPoints,
+      completedSprintPoints,
+      baselineThroughputs: scenarioThroughputs,
+      periods: throughput.map(e => ({
+        start: e.start, end: e.end, deliveryAffectedPercent: e.deliveryAffectedPercent!,
+      })),
+      blockedScope: blocked.length ? {
+        start: blocked[0].start, end: blocked[0].end, blockedStoryPoints: blocked[0].blockedStoryPoints!,
+      } : undefined,
+      maxForecastSprints: nowSprint + 10000,
+    });
+    if (Object.values(impacted.completionSprints).some(finish => finish === null)) {
+      unavailableReason = 'horizon-exceeded';
+      forecast = {
+        status: 'not-forecastable', scopeStoryPoints,
+        completionSprints: { optimistic: null, realistic: null, pessimistic: null },
+        points: [forecast.points[0]],
+      };
+    } else {
+      forecast = {
+        status: 'forecastable', scopeStoryPoints,
+        completionSprints: impacted.completionSprints,
+        points: impacted.points.slice(nowSprint).map(point => {
+          if (point.optimistic === null || point.realistic === null || point.pessimistic === null) {
+            throw new Error('Invalid forecast point after applying delivery impacts.');
+          }
+          return { ...point, scope: scopeStoryPoints, optimistic: point.optimistic, realistic: point.realistic, pessimistic: point.pessimistic };
+        }),
+      };
+    }
+  }
   const lastForecast = forecast.points[forecast.points.length - 1];
   const horizon = Math.max(bl.chartData.length - 1, lastForecast.sprintNumber);
   const blFallback = bl.forecastStatus === 'forecastable' ? baseline.release.scopeStoryPoints : null;
@@ -108,6 +156,6 @@ export function buildCurrentForecastDataset(
     chartData, nowSprint, scopeStoryPoints, completed, remaining, scenarioThroughputs,
     forecastStatus: forecast.status,
     forecastFinishes: forecast.completionSprints,
-    unavailableReason,
+    unavailableReason, includedImpactCount: includedImpacts.length,
   };
 }

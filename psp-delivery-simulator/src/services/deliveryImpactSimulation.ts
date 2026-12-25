@@ -34,7 +34,7 @@ export interface DeliveryImpactSimulationInput {
   scopeStoryPoints: number;
   /** Historical actuals are incremental per completed sprint. */
   completedSprintPoints: readonly number[];
-  /** From the validated, immutable baseline scenario snapshot (SP/sprint). */
+  /** Base scenario rates (SP/sprint): immutable BL for the legacy preview, current plan for CF. */
   baselineThroughputs: Readonly<{
     optimistic: number;
     realistic: number;
@@ -121,7 +121,7 @@ export function simulateDeliveryImpact(input: DeliveryImpactSimulationInput): De
   const actualCount = input.completedSprintPoints.length;
   const delivered = input.completedSprintPoints.reduce((sum, v) => sum + v, 0);
   const cap = input.maxForecastSprints ?? 500;
-  if (!Number.isInteger(cap) || cap < actualCount || cap > 10000) throw new Error('Invalid forecast horizon.');
+  if (!Number.isSafeInteger(cap) || cap < actualCount || cap - actualCount > 10000) throw new Error('Invalid forecast horizon.');
   const names = ['optimistic', 'realistic', 'pessimistic'] as const;
   const values: Record<(typeof names)[number], number> = {
     optimistic: delivered, realistic: delivered, pessimistic: delivered,

@@ -33,12 +33,13 @@ test('local and remote saves use separate current plan operations; remote publis
   assert.match(cloud, /await repository\.saveRelease\(next\);\s*setSession\(hydrateWorkspaceSession\(next\)\)/);
 });
 
-test('current scope and capacity metrics preview applied inputs; BL stays frozen and legacy impact preview remains separate', () => {
+test('current scope and capacity metrics preview applied inputs; BL stays frozen and current impacts feed CF', () => {
   assert.match(workspace, /const displayedRelease = validDraft/);
   assert.match(workspace, /const baselineScope = established\?\.release\.scopeStoryPoints \?\? validDraft\.scopeStoryPoints/);
   assert.match(workspace, /buildEstablishedBaselineDataset\(established, completedActuals\)/);
-  assert.match(workspace, /DeliveryImpactPanel scopeStoryPoints=\{baselineScope\}/);
-  assert.match(workspace, /buildCurrentForecastDataset\(established, currentPlan, completedActuals\)/);
-  assert.match(workspace, /Legacy BL impact preview · CF excludes impacts for now/);
+  assert.match(workspace, /DeliveryImpactPanel scopeStoryPoints=\{displayedRelease.scopeStoryPoints\} planningLocked=\{!!established && dirty\}/);
+  assert.match(workspace, /buildCurrentForecastDataset\(established, currentPlan, completedActuals, forecastImpactEntries\)/);
+  assert.match(workspace, /impactCloudMode \? impactRegister\?\.entries : impactEntries/);
+  assert.match(workspace, /Delivery impacts have not loaded/);
   assert.match(workspace, /const currentVelocity = currentCapacity\.realisticStoryPointsPerSprint/);
 });

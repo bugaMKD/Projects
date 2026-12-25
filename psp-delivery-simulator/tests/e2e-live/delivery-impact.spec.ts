@@ -160,7 +160,6 @@ const archivedRow = (page: Page, title: string) => archived(page).locator('.psp-
   .filter({ has: page.getByText(title, { exact: true }) });
 const audit = (page: Page) => panel(page).locator('[aria-label="Delivery impact audit history"]');
 const chart = (page: Page) => page.getByRole('heading', { name: 'Release burn-up', exact: true }).locator('../..');
-const simulation = (page: Page) => chart(page).getByText(/^Simulated realistic completion:/);
 
 async function waitImpactReady(page: Page) {
   await expect(addButton(page)).toBeEnabled(cloudWait);
@@ -200,15 +199,16 @@ async function expectImpact(page: Page, title: string, details: string, resolved
   else await expect(included(page, title)).not.toBeChecked();
 }
 
-async function expectSimulation(page: Page, sprint: number) {
-  await expect(simulation(page)).toHaveText(
-    'Simulated realistic completion: Sprint ' + sprint + ' · Supabase-backed outlook', cloudWait);
-  await expect(chart(page).getByText('Sim Realistic', { exact: true })).toBeVisible();
+async function expectImpactForecast(page: Page, sprint: number) {
+  const row = page.locator('[aria-label="Current Forecast scenarios"]').getByText('CF Realistic', { exact: true }).locator('..');
+  await expect(row.getByText('Sprint ' + sprint, { exact: true })).toBeVisible(cloudWait);
+  await expect(chart(page).getByText('CF Realistic', { exact: true })).toBeVisible();
+  await expect(chart(page).getByText('Sim Realistic', { exact: true })).toHaveCount(0);
 }
 
-async function expectNoSimulation(page: Page) {
-  await expect(simulation(page)).toHaveCount(0);
-  await expect(chart(page).getByText('Sim Realistic', { exact: true })).toHaveCount(0);
+async function expectForecastWithoutImpacts(page: Page) {
+  await expectImpactForecast(page,10);
+  await expect(chart(page).getByText(/^CF includes \d+ delivery impact/)).toHaveCount(0);
 }
 
 async function expectOriginalBL(page: Page) {
@@ -386,27 +386,27 @@ test.describe('E2E 4.0 - delivery impact management (DEV)', () => {
     await expectOriginalBL(page);
   });
 
-  test('D03 - user sees throughput simulation delay the realistic finish without changing original BL', async ({ page }) => {
+  test('D03 - user sees throughput impacts delay CF without changing original BL', async ({ page }) => {
     await newDraft(page,ownName('D03'));
     await establish(page);
-    await expectNoSimulation(page);
+    await expectForecastWithoutImpacts(page);
     // 50% impact over three sprint equivalents loses 15 SP at 10 SP/sprint.
     // 100 + 15 = 115; ceil(115/10) = sprint 12.
     await addImpact(page,{title:'Reduced throughput',category:'risk',mechanism:'throughput',start:0.5,end:3.5,value:50});
-    await expectSimulation(page,12);
+    await expectImpactForecast(page,12);
     await expectOriginalBL(page);
-    const all = chart(page).getByLabel('Show simulated optimistic and pessimistic',{exact:true});
+    const all = chart(page).getByLabel('Show CF optimistic and pessimistic',{exact:true});
     await all.check();
-    await expect(chart(page).getByText('Sim Optimistic',{exact:true})).toBeVisible();
-    await expect(chart(page).getByText('Sim Pessimistic',{exact:true})).toBeVisible();
+    await expect(chart(page).getByText('CF Optimistic',{exact:true})).toBeVisible();
+    await expect(chart(page).getByText('CF Pessimistic',{exact:true})).toBeVisible();
     await all.uncheck();
-    await expect(chart(page).getByText('Sim Optimistic',{exact:true})).toHaveCount(0);
-    await expect(chart(page).getByText('Sim Pessimistic',{exact:true})).toHaveCount(0);
+    await expect(chart(page).getByText('CF Optimistic',{exact:true})).toHaveCount(0);
+    await expect(chart(page).getByText('CF Pessimistic',{exact:true})).toHaveCount(0);
     // Overlapping throughput inputs must require team agreement, never silently sum.
     await addImpact(page,{title:'Overlapping throughput',category:'impediment',mechanism:'throughput',start:2,end:4,value:20});
-    await expect(chart(page).getByRole('alert')).toHaveText('Simulation not applied: Overlapping impact periods: agree an effective combined percentage for the overlap.');
+    await expect(chart(page).getByRole('alert')).toHaveText('Current Forecast unavailable: Overlapping impact periods: agree an effective combined percentage for the overlap.');
     await setInclusion(page,'Overlapping throughput',false);
-    await expectSimulation(page,12);
+    await expectImpactForecast(page,12);
     await expectOriginalBL(page);
   });
 
@@ -418,7 +418,7 @@ test.describe('E2E 4.0 - delivery impact management (DEV)', () => {
     // then wait until end S5. Remaining 80 SP take 8 sprints => S13.
     await addImpact(page,{title:'Blocked scope dependency',category:'dependency',mechanism:'blockedScope',start:0,end:5,value:80});
     await expectImpact(page,'Blocked scope dependency','Dependency · 80 SP blocked · after S0 to S5');
-    await expectSimulation(page,13);
+    await expectImpactForecast(page,13);
     await expectOriginalBL(page);
     await impactRow(page,'Blocked scope dependency').getByRole('button',{name:'Edit',exact:true}).click();
     await field(page,'Impact resolution boundary').fill('2');
@@ -427,9 +427,9 @@ test.describe('E2E 4.0 - delivery impact management (DEV)', () => {
     await expect(field(page,'Impact description')).toHaveCount(0,cloudWait);
     await waitImpactReady(page);
     // Resolution at end S2 eliminates waiting; original finish is S10.
-    await expectSimulation(page,10);
+    await expectImpactForecast(page,10);
     await reopen(page,name);
-    await expectSimulation(page,10);
+    await expectImpactForecast(page,10);
     await expectOriginalBL(page);
   });
 
@@ -438,19 +438,19 @@ test.describe('E2E 4.0 - delivery impact management (DEV)', () => {
     await newDraft(page,name);
     await establish(page);
     await addImpact(page,{title:'Status independence',category:'impediment',mechanism:'throughput',start:0,end:4,value:50});
-    await expectSimulation(page,12);
+    await expectImpactForecast(page,12);
     await setResolution(page,'Status independence',true);
     await expectImpact(page,'Status independence','Impediment · 50% delivery affected · after S0 to S4',true,true);
-    await expectSimulation(page,12); // Resolution flag alone never changes inclusion.
+    await expectImpactForecast(page,12); // Resolution flag alone never changes inclusion.
     await setInclusion(page,'Status independence',false);
-    await expectNoSimulation(page);
+    await expectForecastWithoutImpacts(page);
     await setResolution(page,'Status independence',false);
     await expectImpact(page,'Status independence','Impediment · 50% delivery affected · after S0 to S4',false,false);
-    await expectNoSimulation(page);
+    await expectForecastWithoutImpacts(page);
     await reopen(page,name);
     await expectImpact(page,'Status independence','Impediment · 50% delivery affected · after S0 to S4',false,false);
     await setInclusion(page,'Status independence',true);
-    await expectSimulation(page,12);
+    await expectImpactForecast(page,12);
     await expectOriginalBL(page);
   });
 
@@ -460,7 +460,7 @@ test.describe('E2E 4.0 - delivery impact management (DEV)', () => {
     await newDraft(page,name);
     await establish(page);
     await addImpact(page,{title,category:'risk',mechanism:'throughput',start:0,end:4,value:50,notes:'Original assumption'});
-    await expectSimulation(page,12);
+    await expectImpactForecast(page,12);
     await impactRow(page,title).getByRole('button',{name:'Edit',exact:true}).click();
     await field(page,'Impact value').fill('25');
     await field(page,'Impact notes').fill('Revised assumption');
@@ -469,13 +469,13 @@ test.describe('E2E 4.0 - delivery impact management (DEV)', () => {
     await expectImpact(page,title,'Risk · 25% delivery affected · after S0 to S4',true,true);
     await expect(field(page,'Impact description')).toHaveCount(0,cloudWait);
     await waitImpactReady(page);
-    await expectSimulation(page,11);
+    await expectImpactForecast(page,11);
     await more(page,title);
     await confirmAction(page,()=>impactRow(page,title).getByRole('button',{name:'Remove impact '+title,exact:true}).click(),
       'Archive "'+title+'"? Its audit history will be retained.',true);
     await expect(impactRow(page,title)).toHaveCount(0,cloudWait);
     await waitImpactReady(page);
-    await expectNoSimulation(page);
+    await expectForecastWithoutImpacts(page);
     await panel(page).getByRole('button',{name:'Show archived (1)',exact:true}).click();
     await expect(archivedRow(page,title)).toBeVisible();
     await archivedRow(page,title).getByRole('button',{name:'History',exact:true}).click();
@@ -483,7 +483,7 @@ test.describe('E2E 4.0 - delivery impact management (DEV)', () => {
     await archivedRow(page,title).getByRole('button',{name:'Unarchive impact '+title,exact:true}).click();
     await expectImpact(page,title,'Risk · 25% delivery affected · after S0 to S4',true,true);
     await waitImpactReady(page);
-    await expectSimulation(page,11);
+    await expectImpactForecast(page,11);
     await reopen(page,name);
     await expectImpact(page,title,'Risk · 25% delivery affected · after S0 to S4',true,true);
     await impactRow(page,title).getByRole('button',{name:'History',exact:true}).click();
@@ -499,6 +499,36 @@ test.describe('E2E 4.0 - delivery impact management (DEV)', () => {
     await expect(v1.getByText('Notes: Original assumption',{exact:true})).toBeVisible();
     await expect(v2.getByText('25% delivery affected',{exact:true})).toBeVisible();
     await expect(v2.getByText('Notes: Revised assumption',{exact:true})).toBeVisible();
+    await expectOriginalBL(page);
+  });
+
+  test('D07 - current scope controls blocked impacts; scope reduction flags a conflict until excluded', async ({ page }) => {
+    const name=ownName('D07');
+    await newDraft(page,name);
+    await establish(page);
+    const scope=page.getByLabel('Current release scope (SP)',{exact:true});
+    if (!(await scope.isVisible())) await page.getByRole('region',{name:'BL release configuration',exact:true})
+      .getByText('Release Configuration',{exact:true}).click();
+    await scope.fill('150');
+    await scope.press('Tab');
+    await expect(addButton(page)).toBeDisabled(); // independent impact save must use saved plan
+    const saveCurrent=page.getByRole('button',{name:'Save Changes',exact:true});
+    await saveCurrent.click();
+    await expect(page.getByText('All current plan changes saved',{exact:true})).toBeVisible(cloudWait);
+    await addImpact(page,{title:'Current scope dependency',category:'dependency',mechanism:'blockedScope',start:0,end:4,value:120});
+    // 30 SP available by S3, 120 SP released after S4 = finish S16.
+    await expectImpactForecast(page,16);
+    await expectOriginalBL(page);
+    await scope.fill('100');
+    await scope.press('Tab');
+    await saveCurrent.click();
+    await expect(page.getByText('All current plan changes saved',{exact:true})).toBeVisible(cloudWait);
+    await expect(chart(page).getByRole('alert')).toHaveText('Current Forecast unavailable: Blocked scope exceeds the current release scope. Edit or exclude the impact before forecasting.');
+    await expectImpact(page,'Current scope dependency','Dependency · 120 SP blocked · after S0 to S4');
+    await setInclusion(page,'Current scope dependency',false);
+    await expectForecastWithoutImpacts(page);
+    await reopen(page,name);
+    await expectForecastWithoutImpacts(page);
     await expectOriginalBL(page);
   });
 });

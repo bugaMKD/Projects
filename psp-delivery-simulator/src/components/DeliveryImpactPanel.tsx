@@ -32,8 +32,10 @@ const stamp = (value: string) => new Date(value).toLocaleString();
 /** Local preview by default; cloud mode uses a server-confirmed, controlled register. */
 const EMPTY_REGISTER = emptyImpactRegister();
 export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMode = false,
-  remoteRegister = null, onCommit, remotePending = false, remoteError = null, protectedEntryIds = [] }: {
+  remoteRegister = null, onCommit, remotePending = false, remoteError = null, protectedEntryIds = [], planningLocked = false }: {
   scopeStoryPoints: number;
+  /** Persist current plan assumptions before independently committing impacts. */
+  planningLocked?: boolean;
   onEntriesChange?: (entries: DeliveryImpactEntry[]) => void;
   cloudMode?: boolean;
   remoteRegister?: ImpactRegister | null;
@@ -59,7 +61,7 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
   const [expanded, setExpanded] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const locked = busy || (cloudMode && (remoteRegister === null || remotePending));
+  const locked = planningLocked || busy || (cloudMode && (remoteRegister === null || remotePending));
   // The server replaces this local placeholder with the verified auth.uid and timestamp.
   const actor = cloudMode ? 'Pending server identity' : 'Local user (unverified)';
 
@@ -143,6 +145,7 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
     {cloudMode && remoteRegister === null && <p role="status" style={{...mutedStyle, marginTop:12}}>
       Save this release first to manage cloud delivery impacts. Cloud records cannot be edited until they load.
     </p>}
+    {planningLocked && <p role="status" style={{...mutedStyle, marginTop:8}}>Save or discard current plan changes before editing delivery impacts.</p>}
     {remoteError && <p role="alert" style={{fontSize:12,color:'#b42318'}}>{remoteError}</p>}
     {entries.some(e => isProtected(e.id)) && <p role="note" style={{marginTop:12,padding:12,
       background:'#f1f5f9',border:'1px solid #cbd5e1',borderRadius:8,fontSize:13,color:'#334155'}}>
