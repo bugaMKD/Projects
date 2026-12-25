@@ -45,6 +45,9 @@ export interface ForecastStart {
 
 const MAX_GENERATED_SPRINTS = 10000;
 
+/** Distinguish a safe generation limit from invalid planning inputs. */
+export class ForecastHorizonError extends Error {}
+
 /**
  * Build three cumulative ORIGINAL forecast lines, capped at release scope.
  * - All original lines begin at `Start` = zero delivered SP.
@@ -119,7 +122,7 @@ export function generateCumulativeForecast(
   const finish = rates.map(rate => startSprint + Math.ceil(remaining / rate));
   const lastSprint = Math.max(...finish);
   if (!Number.isSafeInteger(lastSprint) || lastSprint - startSprint > MAX_GENERATED_SPRINTS) {
-    throw new Error('Forecast is too long to generate safely; review sprint throughput.');
+    throw new ForecastHorizonError('Forecast is too long to generate safely; review sprint throughput.');
   }
 
   const points: CumulativeForecastPoint[] = [];
