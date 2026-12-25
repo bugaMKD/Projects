@@ -398,6 +398,28 @@ test.describe('E2E 2.0 - baseline configuration and establishment (DEV)', () => 
     await expect(establishButton(page)).toHaveCount(0);
     await expect(saveCurrent).toBeDisabled();
     await expectForecast(page, [9.6, 8, 6.4], [13, 15, 19], true);
+    const chart = page.locator('.psp-chart-pane');
+    const legend = chart.locator('.recharts-legend-wrapper');
+    const blToggle = chart.getByLabel('Show BL optimistic and pessimistic', { exact: true });
+    const cfToggle = chart.getByLabel('Show CF optimistic and pessimistic', { exact: true });
+    await expect(blToggle).not.toBeChecked();
+    await expect(cfToggle).not.toBeChecked();
+    await expect(legend.getByText('BL Realistic', { exact: true })).toBeVisible();
+    await expect(legend.getByText('CF Realistic', { exact: true })).toBeVisible();
+    await expect(legend.getByText('BL Optimistic', { exact: true })).toHaveCount(0);
+    await expect(legend.getByText('CF Optimistic', { exact: true })).toHaveCount(0);
+    await blToggle.check();
+    await expect(legend.getByText('BL Optimistic', { exact: true })).toBeVisible();
+    await expect(legend.getByText('BL Pessimistic', { exact: true })).toBeVisible();
+    await expect(legend.getByText('CF Pessimistic', { exact: true })).toHaveCount(0);
+    await cfToggle.check();
+    await expect(legend.getByText('CF Optimistic', { exact: true })).toBeVisible();
+    await expect(legend.getByText('CF Pessimistic', { exact: true })).toBeVisible();
+    await blToggle.uncheck();
+    await expect(legend.getByText('BL Optimistic', { exact: true })).toHaveCount(0);
+    await expect(legend.getByText('CF Optimistic', { exact: true })).toBeVisible();
+    await cfToggle.uncheck();
+    await expect(saveCurrent).toBeDisabled();
 
     // Invalid and unapplied values cannot be saved.
     await currentScope.fill('0');
@@ -416,7 +438,12 @@ test.describe('E2E 2.0 - baseline configuration and establishment (DEV)', () => 
     await confirmAction(page, () => memberButton(page, 'SE 1', 'Remove').click(),
       'Remove SE 1 from future capacity?', true);
     await expect(memberRow(page, 'SE 1')).toHaveCount(0);
-    await expectCapacity(page, 8, 6, 6, 15);
+    await expectCapacity(page, 8, 6, 6, 25);
+    await expect(legend.getByText('BL scope', { exact: true })).toBeVisible();
+    await expect(legend.getByText('Current scope', { exact: true })).toBeVisible();
+    // Use the labelled div below the BL completion rows, independent of chart visibility.
+    const cf = page.locator('[aria-label="Current Forecast scenarios"]');
+    await expect(cf.getByText('CF Realistic', { exact: true }).locator('..').getByText('Sprint 25', { exact: true })).toBeVisible();
     await expectForecast(page, [9.6, 8, 6.4], [13, 15, 19], true);
     await expect(page.getByLabel('Completed story points for next sprint')).toBeDisabled();
     await expect(saveCurrent).toBeEnabled();
@@ -430,7 +457,7 @@ test.describe('E2E 2.0 - baseline configuration and establishment (DEV)', () => 
     await expect(variationField(page)).toHaveValue('10');
     await expectMember(page, 'QA capacity', 'QA', '3', '100%');
     await expectForecast(page, [9.6, 8, 6.4], [13, 15, 19], true);
-    await expectCapacity(page, 8, 6, 6, 15);
+    await expectCapacity(page, 8, 6, 6, 25);
     await expect(page.getByText('Established BL: 120 SP · ±20%')).toBeVisible();
     await currentScope.fill('180');
     await currentScope.press('Tab');

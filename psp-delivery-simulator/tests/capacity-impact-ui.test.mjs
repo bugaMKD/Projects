@@ -28,7 +28,8 @@ test('present SE QA role potential and realistic forecasted velocity', () => {
   assert.match(workspace, /currentCapacity\.realisticStoryPointsPerSprint/);
 });
 test('completion references existing forecast rather than a new formula', () => {
-  assert.match(workspace, /formatFinish\(data\.forecastFinishes\.realistic\)/);
+  assert.match(workspace, /const expectedRealisticCompletion = established\s*\? currentForecast\?\.forecastFinishes\.realistic \?\? null\s*: data\.forecastFinishes\.realistic/);
+  assert.match(workspace, /formatFinish\(expectedRealisticCompletion\)/);
 });
 test('draft comparison isolates member capacity changes with constant historical productivity', () => {
   assert.match(workspace, /summarizeReleaseCapacity\(\s*established\?\.historical \?\? validHistorical,\s*established\?\.sprintMembers \?\? initial\.sprintMembers/);

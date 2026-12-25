@@ -425,12 +425,16 @@ test.describe('E2E 3.0 - actual sprint delivery (DEV)', () => {
     await establish(page);
     // Scope 20; original rates 12,10,8 complete in 2,2,3 sprints.
     await expectForecast(page, [12, 10, 8], [2, 2, 3], true);
+    const cfRealistic = page.locator('[aria-label="Current Forecast scenarios"]').getByText('CF Realistic', { exact: true }).locator('..');
+    await expect(cfRealistic.getByText('Sprint 2', { exact: true })).toBeVisible();
     await recordActual(page, 1, 6, 10, 5);
+    await expect(cfRealistic.getByText('Sprint 3', { exact: true })).toBeVisible();
     await recordActual(page, 2, 7, 10, 5);
     await recordActual(page, 3, 4, 10, 5);
     await recordActual(page, 4, 5, 10, 5);
     await expectSprint(page, 4, 5, 10, 5, 'Balanced', 22, 20, 2);
     await expectTotals(page, 22, 0, 2);
+    await expect(cfRealistic.getByText('Sprint 4', { exact: true })).toBeVisible();
     await expectForecast(page, [12, 10, 8], [2, 2, 3], true);
     await editActual(page, 2, 8, 10, 5);
     await applyPreview(page, 2);
@@ -445,6 +449,7 @@ test.describe('E2E 3.0 - actual sprint delivery (DEV)', () => {
     await expectSprint(page, 2, 8, 10, 5, 'Balanced', 14, 20, -6);
     await expectSprint(page, 4, 5, 10, 5, 'Balanced', 23, 20, 3);
     await expectTotals(page, 23, 0, 3);
+    await expect(cfRealistic.getByText('Sprint 4', { exact: true })).toBeVisible();
     await expectForecast(page, [12, 10, 8], [2, 2, 3], true);
     await expect(page.getByText('Baseline established · Inputs locked', { exact: true })).toBeVisible();
   });
