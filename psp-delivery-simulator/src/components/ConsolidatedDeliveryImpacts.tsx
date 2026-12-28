@@ -28,9 +28,10 @@ const button: React.CSSProperties = { border: '1px solid #b8c6d8', borderRadius:
  * All writes go through the exact individual-release repository and its existing audit RPC.
  * There are no consolidated impact records, migration or cross-team writes.
  */
-export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
+export function ConsolidatedDeliveryImpacts({ client, consolidated, onSavingChange }: {
   client: SupabaseClient;
   consolidated: ConsolidatedRelease;
+  onSavingChange?: (saving: boolean) => void;
 }) {
   const [sources, setSources] = useState<Map<string, Source> | null>(null);
   const [selectedId, setSelectedId] = useState<string>(consolidated.sourceReleaseIds[0] ?? '');
@@ -100,6 +101,7 @@ export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
     }
     saveLock.current = true;
     setSaving(true);
+    onSavingChange?.(true);
     try {
       // Existing per-release RPC validates revisions and writes the audit snapshot atomically.
       const confirmed = await repository.apply(id, before, after);
@@ -116,8 +118,9 @@ export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
     } finally {
       saveLock.current = false;
       setSaving(false);
+      onSavingChange?.(false);
     }
-  }, [loading, selectedId, sources]);
+  }, [loading, selectedId, sources, onSavingChange]);
 
   const sourceList = useMemo(() => consolidated.sourceReleaseIds.map(id => ({
     id, name: sources?.get(id)?.release.draft.release.releaseName ?? id,
@@ -154,10 +157,10 @@ export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
     setSharedActive(first.isActive); setSharedAffecting(first.isAffectingDelivery);
     setError(null);
   };
-  const executeShared = async (action: SharedAction, id: string, releaseIds: readonly string[], draft?: ImpactEntryDraft) => {
+  const executeShared = async (action: SharedAction, id: string, releaseIds: readonly string[], draft?: ImpactEntryDraft, included?: boolean) => {
     if (!sources || saveLock.current || loading || requiresRefresh) return;
     saveLock.current = true;
-    setSaving(true); setError(null);
+    setSaving(true); onSavingChange?.(true); setError(null);
     try {
       const targets = releaseIds.map(releaseId => {
         if (!consolidated.sourceReleaseIds.includes(releaseId)) throw new Error('Only participating releases are allowed.');
@@ -167,7 +170,7 @@ export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
           scopeStoryPoints: getCurrentReleaseInputs(source.release).release.scopeStoryPoints,
           register: source.register };
       });
-      const changes = prepareSharedImpact({ action, impactId: id, targets, draft,
+      const changes = prepareSharedImpact({ action, impactId: id, targets, draft, included,
         flags: { isActive: sharedActive, isAffectingDelivery: sharedAffecting } },
       'Pending server identity', new Date().toISOString(), targets.map(() => crypto.randomUUID()));
       // Keep the latest acknowledged data in state even if a later source fails.
@@ -188,6 +191,7 @@ export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
     } finally {
       saveLock.current = false;
       setSaving(false);
+      onSavingChange?.(false);
     }
   };
   const applyGroupAction = (action: 'archive' | 'restore', id: string, rows: typeof allEntries) => {
@@ -205,6 +209,7 @@ export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
         <p style={{margin:0,fontSize:13,color:'#617188'}}>Each impact belongs to its individual release. All changes retain that release's Supabase audit history.</p></div>
       <button type="button" style={button} disabled={loading || saving} onClick={() => { void load(); }}>Refresh impacts</button>
     </div>
+    {saving && <p role="status">Saving delivery impacts…</p>}
     {loading && <p role="status">Loading individual release impact registers…</p>}
     {error && <p role="alert" style={{color:'#b42318'}}>{error}</p>}
     {!loading && sources && <>
@@ -219,7 +224,16 @@ export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
           <div><strong>{rows[0].entry.title}</strong><p style={{fontSize:12,color:'#617188',margin:'5px 0'}}>
             {rows.map(row => row.sourceName).join(' · ')} · {rows[0].entry.mechanism === 'throughput' ? `${rows[0].entry.deliveryAffectedPercent}% affected` : `${rows[0].entry.blockedStoryPoints} SP blocked`}
           </p></div>
-          <div style={{display:'flex',gap:7,flexWrap:'wrap'}}>
+          <div style={{display:'flex',gap:7,flexWrap:'wrap',alignItems:'center'}}>
+            <label style={{display:'inline-flex',gap:6,alignItems:'center',fontSize:13}}>
+              <input type="checkbox" aria-label={`Include shared impact ${rows[0].entry.title} in forecast`}
+                checked={rows.every(row => row.entry.isAffectingDelivery)}
+                aria-checked={rows.some(row => row.entry.isAffectingDelivery) && !rows.every(row => row.entry.isAffectingDelivery) ? 'mixed' : rows.every(row => row.entry.isAffectingDelivery)}
+                ref={input => { if (input) input.indeterminate = rows.some(row => row.entry.isAffectingDelivery) && !rows.every(row => row.entry.isAffectingDelivery); }}
+                disabled={saving || requiresRefresh || sharedOpen || rows.some(row => row.entry.isDeleted)}
+                onChange={e => { void executeShared('set-inclusion', id, rows.map(row => row.sourceId), undefined, e.target.checked); }}/>
+              Include in forecast (all affected releases)
+            </label>
             <button type="button" style={button} disabled={saving || requiresRefresh || rows[0].entry.isDeleted} onClick={() => openSharedEdit(id,rows)}>Edit shared</button>
             <button type="button" style={button} disabled={saving || requiresRefresh} onClick={() => applyGroupAction(rows[0].entry.isDeleted ? 'restore' : 'archive',id,rows)}>
               {rows[0].entry.isDeleted ? 'Restore shared' : 'Archive shared'}
@@ -306,7 +320,7 @@ export function ConsolidatedDeliveryImpacts({ client, consolidated }: {
           protectedEntryIds={[...linkedIds]} remoteRegister={selected.register} remotePending={saving || requiresRefresh} onCommit={commit} />}
       </section>
       {requiresRefresh && <p role="alert" style={{color:'#b42318'}}>One or more source writes may already have succeeded. Refresh impacts and inspect each linked entry before proceeding. Do not retry blindly.</p>}
-      <p style={{fontSize:12,color:'#64748b',margin:0}}>Return to Delivery Overview to recalculate the combined forecast from the latest confirmed individual-release impacts.</p>
+      <p style={{fontSize:12,color:'#64748b',margin:0}}>Return to Delivery Overview after saving to recalculate the combined forecast from the latest confirmed individual-release impacts.</p>
     </>}
   </section>;
 }

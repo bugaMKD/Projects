@@ -44,3 +44,13 @@ test('shared and individual impact editors validate against saved current scope'
   assert.match(ui, /const scope = selected \? getCurrentReleaseInputs\(selected.release\).release.scopeStoryPoints/);
   assert.match(ui, /scopeStoryPoints=\{scope\}/);
 });
+
+test('shared group exposes a direct inclusion control and blocks overview navigation during save', () => {
+  const ui = read('components/ConsolidatedDeliveryImpacts.tsx');
+  const management = read('components/ConsolidatedReleaseManagement.tsx');
+  assert.match(ui, /Include in forecast \(all affected releases\)/);
+  assert.match(ui, /executeShared\('set-inclusion', id, rows.map\(row => row.sourceId\), undefined, e.target.checked\)/);
+  assert.match(ui, /onSavingChange\?\.\(true\)/);
+  assert.match(ui, /onSavingChange\?\.\(false\)/);
+  assert.match(management, /onSavingChange=\{setBusy\}/);
+});

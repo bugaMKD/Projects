@@ -121,7 +121,7 @@ export function ConsolidatedReleaseManagement({ client, releases, workspaceOpen,
       {error && <p role="alert" style={{color:'#b42318'}}>{error}</p>}
       {!isCreating && !active && !loading && <div role="alert" style={card}>This consolidated release is no longer available. Return to Release Management.</div>}
       {tab === 'overview' && active && <ConsolidatedReleaseWorkspace key={`${active.id}:${active.revision}`} client={client} consolidated={active} onClose={back} embedded />}
-      {tab === 'impacts' && active && <ConsolidatedDeliveryImpacts key={`${active.id}:${active.revision}`} client={client} consolidated={active} />}
+      {tab === 'impacts' && active && <ConsolidatedDeliveryImpacts key={`${active.id}:${active.revision}`} client={client} consolidated={active} onSavingChange={setBusy} />}
       {tab === 'configuration' && (isCreating || active) && <section aria-label="Consolidated Release Configuration" style={{...card,display:'grid',gap:14}}>
         <div><h2 style={{margin:'0 0 4px'}}>{isCreating ? 'Create Consolidated Release' : 'Edit Consolidated Release'}</h2>
           <p style={{margin:0,color:'#617188',fontSize:13}}>Individual releases retain their scope, baselines, actuals and ownership.</p></div>

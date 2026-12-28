@@ -1,10 +1,10 @@
 import type { ImpactRegister } from '../models/DeliveryImpactAudit';
-import { createImpact, updateImpact, softDeleteImpact, restoreImpact } from '../models/DeliveryImpactAudit';
+import { createImpact, updateImpact, setImpactFlags, softDeleteImpact, restoreImpact } from '../models/DeliveryImpactAudit';
 import type { ImpactEntryDraft, DeliveryImpactEntry } from '../models/DeliveryImpactEntry';
 import { parseDeliveryImpactEntry } from '../models/DeliveryImpactEntry';
 
 /** Identity is common across owners; impact records and audit events remain per-source. */
-export type SharedAction = 'create' | 'edit' | 'archive' | 'restore';
+export type SharedAction = 'create' | 'edit' | 'archive' | 'restore' | 'set-inclusion';
 export interface SharedTarget {
   readonly releaseId: string;
   readonly releaseName: string;
@@ -16,6 +16,7 @@ export interface SharedCommand {
   readonly impactId: string;
   readonly targets: readonly SharedTarget[];
   readonly draft?: ImpactEntryDraft;
+  readonly included?: boolean;
   readonly flags?: Pick<DeliveryImpactEntry, 'isActive' | 'isAffectingDelivery'>;
 }
 
@@ -32,7 +33,8 @@ export function prepareSharedImpact(command: SharedCommand, actor: string, at: s
     throw new Error('Source releases must have a valid scope and ID.');
   }
   if ((command.action === 'create' || command.action === 'edit') && !command.draft) throw new Error('Impact details are required.');
-  return command.targets.map((target, i) => {
+  if (command.action === 'set-inclusion' && typeof command.included !== 'boolean') throw new Error('Forecast inclusion must be specified.');
+  return command.targets.flatMap((target, i) => {
     const before = target.register;
     const current = before.entries.find(e => e.id === command.impactId);
     if (command.action === 'create' && current) throw new Error(`Impact already exists for ${target.releaseName}.`);
@@ -49,6 +51,11 @@ export function prepareSharedImpact(command: SharedCommand, actor: string, at: s
         after = updateImpact(before, command.impactId, command.draft!, target.scopeStoryPoints,
           command.flags ?? { isActive: current!.isActive, isAffectingDelivery: current!.isAffectingDelivery }, actor, at, auditIds[i]);
         break;
+      case 'set-inclusion':
+        // A flags-only command must also permit excluding an impact whose blocked
+        // scope is now larger than the saved release scope. Never rewrite assumptions.
+        after = setImpactFlags(before, command.impactId, { isAffectingDelivery: command.included! }, actor, at, auditIds[i]);
+        break;
       case 'archive':
         after = softDeleteImpact(before, command.impactId, actor, at, auditIds[i]);
         break;
@@ -57,8 +64,9 @@ export function prepareSharedImpact(command: SharedCommand, actor: string, at: s
         after = restoreImpact(before, command.impactId, actor, at, auditIds[i]);
         break;
     }
+    if (after === before && command.action === 'set-inclusion') return [];
     if (after === before) throw new Error(`No changes for ${target.releaseName}. All linked entries must be updated together.`);
-    return { releaseId: target.releaseId, before, after };
+    return [{ releaseId: target.releaseId, before, after }];
   });
 }
 

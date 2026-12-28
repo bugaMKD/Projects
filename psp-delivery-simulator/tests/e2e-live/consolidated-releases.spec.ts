@@ -493,6 +493,29 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
     await expectTableRow(page,'S5',['200','—','100','60']);
     await expectTableRow(page,'S10',['200','—','200','160']);
     await expectTableRow(page,'S12',['200','—','200','200']);
+    await overview(page).getByRole('button',{name:'Chart View',exact:true}).click();
+    await expect(overview(page).getByRole('img',{name:'Consolidated delivery burn-up chart'})).toBeVisible();
+    await openImpacts(page);
+    const include = shared(page).getByRole('checkbox',{name:'Include shared impact Shared supplier delay in forecast',exact:true});
+    await expect(include).toBeChecked(cloudWait);
+    await include.click();
+    await expectSharedRows(page,'Shared supplier delay',[a,b],'50% affected','Unresolved · Excluded');
+    await expect(include).not.toBeChecked(cloudWait);
+    await expect(tab(page,'Delivery Overview')).toBeEnabled(cloudWait);
+    await tab(page,'Delivery Overview').click();
+    await expectOutlook(page,200,0,0,10,10);
+    await showTable(page);
+    await expectTableRow(page,'S4',['200','—','80','80']);
+    await openImpacts(page);
+    await expect(include).not.toBeChecked(cloudWait);
+    await include.click();
+    await expectSharedRows(page,'Shared supplier delay',[a,b],'50% affected');
+    await expect(tab(page,'Delivery Overview')).toBeEnabled(cloudWait);
+    await tab(page,'Delivery Overview').click();
+    await expectOutlook(page,200,0,0,10,12);
+    await showTable(page);
+    await expectTableRow(page,'S4',['200','—','80','40']);
+
   });
 
   test('E05 - user saves a correction in an individual release and reopening reflects the changed actuals', async ({ page }) => {
