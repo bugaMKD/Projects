@@ -1,6 +1,7 @@
 import type { DraftBaselineConfig } from '../models/DraftBaselineConfig';
 import { validateDraftBaselineConfig } from '../models/DraftBaselineConfig';
 import type { HistoricalData } from '../models/HistoricalData';
+import type { DeliveryImpactEntry } from '../models/DeliveryImpactEntry';
 import type { TeamMember } from '../models/TeamMember';
 import { buildReleaseChartDataset } from './releaseChartData';
 
@@ -14,6 +15,7 @@ export function buildDraftBaselineDataset(
   historical: HistoricalData,
   sprintMembers: TeamMember[],
   completedSprintPoints: readonly number[],
+  impactEntries?: readonly DeliveryImpactEntry[],
 ) {
   const errors = validateDraftBaselineConfig(draft);
   if (Object.keys(errors).length > 0) {
@@ -26,5 +28,6 @@ export function buildDraftBaselineDataset(
     historical,
     originalSprintMembers: sprintMembers,
     completedSprintPoints,
+    impactEntries,
   });
 }

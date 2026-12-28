@@ -31,12 +31,13 @@ const stamp = (value: string) => new Date(value).toLocaleString();
 
 /** Local preview by default; cloud mode uses a server-confirmed, controlled register. */
 const EMPTY_REGISTER = emptyImpactRegister();
-export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMode = false,
+export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, onEditingChange, cloudMode = false,
   remoteRegister = null, onCommit, remotePending = false, remoteError = null, protectedEntryIds = [], planningLocked = false }: {
   scopeStoryPoints: number;
   /** Persist current plan assumptions before independently committing impacts. */
   planningLocked?: boolean;
   onEntriesChange?: (entries: DeliveryImpactEntry[]) => void;
+  onEditingChange?: (editing: boolean) => void;
   cloudMode?: boolean;
   remoteRegister?: ImpactRegister | null;
   onCommit?: (before: ImpactRegister, after: ImpactRegister) => Promise<ImpactRegister>;
@@ -53,6 +54,7 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
 
   const [form, setForm] = useState<ImpactEntryDraft>(emptyDraft);
   const [formMode, setFormMode] = useState<'closed' | 'add' | 'edit'>('closed');
+  useEffect(() => { onEditingChange?.(formMode !== 'closed'); }, [formMode, onEditingChange]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingActive, setEditingActive] = useState(true);
   const [editingAffecting, setEditingAffecting] = useState(true);
@@ -128,7 +130,7 @@ export function DeliveryImpactPanel({ scopeStoryPoints, onEntriesChange, cloudMo
     <div style={{ display:'flex', flexWrap:'wrap', gap:10, alignItems:'flex-start', justifyContent:'space-between' }}>
       <div style={{ minWidth: 0, flex:'1 1 160px' }}>
         <div style={{ color:'#172b4d', fontSize:18, fontWeight:700 }}><HeadingHelp title="Delivery Impact">
-          <span>Add risks, dependencies or impediments to test their effect on the forecast.</span>
+          <span>Included risks, dependencies and impediments shape the draft BL. After establishment, changes affect only CF; the frozen BL remains unchanged.</span>
           <span>{cloudMode ? 'Saved to Supabase after each confirmed change.' : 'Changes are session-only in local preview.'}</span>
         </HeadingHelp></div>
         <p style={{ ...mutedStyle, marginTop:4 }}>

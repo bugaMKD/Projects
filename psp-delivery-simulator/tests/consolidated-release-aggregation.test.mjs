@@ -85,37 +85,36 @@ test('reject missing, duplicate or misaligned source records rather than invent 
 });
 
 test('excluded, archived and resolved impacts retain independent inclusion rules',()=>{
-  const a=scenario('A');const b=scenario('B');
-  assert.equal(joint(a,b,[impact('i',{isAffectingDelivery:false})]).simulatedCompletionSprints,null);
-  assert.equal(joint(a,b,[impact('i',{isDeleted:true})]).simulatedCompletionSprints,null);
-  assert.notEqual(joint(a,b,[impact('i',{isActive:false})]).simulatedCompletionSprints,null);
+  const a=scenario('A');const b=scenario('B');const plain=joint(a,b);
+  assert.deepEqual(joint(a,b,[impact('i',{isAffectingDelivery:false})]).chartData,plain.chartData);
+  assert.deepEqual(joint(a,b,[impact('i',{isDeleted:true})]).chartData,plain.chartData);
+  assert.ok(joint(a,b,[impact('i',{isActive:false})]).chartData[3].realistic < plain.chartData[3].realistic);
 });
 
-test('simulated totals combine impacted and unaffected teams from actual delivery',()=>{
+test('draft BL combines impacted and unaffected teams from Start, independent of actuals',()=>{
   const a=scenario('A',{scope:90,actuals:[20,10]});
   const b=scenario('B',{scope:110,actuals:[5,4]});
   const result=joint(a,b,[impact('delay',{start:2,end:4,deliveryAffectedPercent:50})]);
-  assert.equal(result.simulationError,null);
-  assert.ok(result.simulatedCompletionSprints);
-  near(result.chartData[2].simulatedRealistic,39);
-  // Full forecast is not simply the sum of standalone BL lines at S3.
-  assert.ok(result.chartData[3].simulatedRealistic < result.chartData[3].realistic);
-  assert.ok(result.chartData[3].simulatedRealistic > result.sources[0].simulation.chartData[3].simulatedRealistic);
+  assert.equal(result.baselineForecastError,null);
+  near(result.chartData[2].realistic,48);
+  near(result.chartData[3].realistic,66);
+  near(result.chartData[2].actual,39);
+  assert.equal(result.currentCompletionSprints,null);
 });
 
-test('overlapping impacts surface an error without changing baseline or actual series',()=>{
+test('overlapping impacts make draft BL unavailable without changing actuals',()=>{
   const result=joint(scenario('A'),scenario('B'),[impact('one',{start:2,end:4}),impact('two',{start:3,end:5})]);
-  assert.match(result.simulationError,/Overlapping impact periods/);
-  assert.equal(result.simulatedCompletionSprints,null);
+  assert.match(result.baselineForecastError,/Overlapping impact periods/);
+  assert.equal(result.baselineCompletionSprints.realistic,null);
   assert.equal(result.chartData[2].actual,30);
-  assert.equal(typeof result.chartData[3].realistic,'number');
+  assert.equal(result.chartData[3].realistic,null);
 });
 
-test('no impacts produces no simulated overlay',()=>{
+test('no impacts preserves the nominal BL without a simulated overlay',()=>{
   const result=joint(scenario('A'),scenario('B'));
-  assert.equal(result.simulationError,null);
-  assert.equal(result.simulatedCompletionSprints,null);
-  assert.ok(result.chartData.every(p=>p.simulatedRealistic===null));
+  assert.equal(result.baselineForecastError,null);
+  assert.equal(result.chartData[2].realistic,48);
+  assert.ok(result.chartData.every(p=>!('simulatedRealistic' in p)));
 });
 
 test('established roll-up matches standalone CF with current scope, variation, capacity and impact',()=>{
@@ -138,7 +137,7 @@ test('established roll-up matches standalone CF with current scope, variation, c
     for(const point of r.chartData.slice(2)) near(point[key], [singleA,singleB].reduce((sum,cf)=>sum+(cf.chartData[point.sprintNumber]??cf.chartData.at(-1))[key],0));
   }
   assert.deepEqual(r.baselineCompletionSprints,joint(original,b).baselineCompletionSprints);
-  assert.equal(r.simulatedCompletionSprints,null);
+  assert.equal(r.baselineForecastError,null);
   assert.equal(JSON.stringify([a,b,impacts]),before);
 });
 
@@ -173,7 +172,7 @@ test('mixed draft and established releases do not publish a partial consolidated
   const r=joint(scenario('A',{established:true}),scenario('B'));
   assert.equal(r.draftSourceCount,1);
   assert.equal(r.currentCompletionSprints,null);
-  assert.equal(r.simulatedCompletionSprints,null);
+  assert.equal(r.baselineForecastError,null);
   assert.ok(r.sources[0].currentForecast);
   assert.ok(r.chartData.every(p=>p.currentRealistic===null));
 });

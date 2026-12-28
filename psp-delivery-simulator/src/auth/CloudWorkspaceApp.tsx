@@ -6,6 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CurrentReleasePlan } from '../models/CurrentReleasePlan';
 import type { ReleaseInputs, ReleaseRecord } from '../models/ReleaseRecord';
 import { saveDraftRelease, establishRelease, replaceReleaseSprintResults } from '../models/ReleaseRecord';
+import { sameJsonValue } from '../models/JsonValueEquality';
 import type { EstablishedBaseline } from '../models/EstablishedBaseline';
 import { getSprintResults, parseSprintResult, validateSprintResults, type SprintResult } from '../models/SprintResult';
 import { historicalMock } from '../mockData';
@@ -180,9 +181,9 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
     });
   };
 
-  const persist = (create: (active: WorkspaceSession) => ReleaseRecord) => run(async () => {
+  const persist = (create: (active: WorkspaceSession) => ReleaseRecord | Promise<ReleaseRecord>) => run(async () => {
     if (!session) throw new Error('No active release.');
-    const next = create(session);
+    const next = await create(session);
     // Leave the UI/session unchanged until Supabase confirms the write.
     await repository.saveRelease(next);
     setSession(hydrateWorkspaceSession(next));
@@ -211,8 +212,18 @@ export function CloudWorkspaceApp({ client, userId, userEmail, onSignOut, signin
   });
   const saveCurrentPlan = (plan: CurrentReleasePlan) => persist(active =>
     prepareWorkspaceCurrentPlanSave(active, new Date().toISOString(), plan));
-  const establish = (inputs: ReleaseInputs, snapshot: EstablishedBaseline) => persist(active => {
+  const establish = (inputs: ReleaseInputs, snapshot: EstablishedBaseline) => persist(async active => {
     if (active.saved.baselineStatus !== 'draft') throw new Error('Baseline already established.');
+    if (active.persisted) {
+      const latest = await impactRepository.load(active.saved.id);
+      setImpactRegister(latest);
+      setProtectedImpactIds(await impactRepository.findSharedImpactIds(active.saved.id, latest.entries.map(entry => entry.id)));
+      const included = latest.entries.filter(e => !e.isDeleted && e.isAffectingDelivery).sort((a,b) => a.id.localeCompare(b.id));
+      const expected = [...(snapshot.includedImpacts ?? [])].sort((a,b) => a.id.localeCompare(b.id));
+      if (!sameJsonValue(included, expected)) {
+        throw new Error('Delivery impacts changed since the draft BL was shown. Review the updated forecast before establishing BL.');
+      }
+    }
     const edited = editWorkspaceSession(active, inputs);
     const draft = saveDraftRelease(active.saved, new Date().toISOString(), edited.committed);
     return establishRelease(draft, new Date().toISOString(), snapshot);

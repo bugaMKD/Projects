@@ -1,4 +1,4 @@
-/** User-authored delivery impact assumptions; not part of the immutable BL. */
+/** User-authored delivery impact assumptions; included draft entries are copied into the immutable BL. */
 export type ImpactCategory = 'risk' | 'dependency' | 'impediment';
 export type ImpactMechanism = 'throughput' | 'blockedScope';
 

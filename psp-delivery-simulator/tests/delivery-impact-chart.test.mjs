@@ -76,11 +76,11 @@ test('multiple blocked-scope entries require a combined assumption', () => {
 test('Step 4 chart wiring preserves original lines and actuals', () => {
   const workspace=readFileSync(new URL('../src/ReleaseWorkspace.tsx',import.meta.url),'utf8');
   const panel=readFileSync(new URL('../src/components/DeliveryImpactPanel.tsx',import.meta.url),'utf8');
-  assert.match(workspace,/buildDeliveryImpactChart\(/);
-  assert.match(workspace,/established \? null : buildDeliveryImpactChart\(/);
+  assert.doesNotMatch(workspace,/buildDeliveryImpactChart\(/);
+  assert.match(workspace,/impactEntries: forecastImpactEntries/);
   assert.match(workspace,/buildCurrentForecastDataset\(established, currentPlan, completedActuals, forecastImpactEntries\)/);
   assert.match(workspace,/data=\{chartData\}/);
-  for (const name of ['BL Optimistic','BL Realistic','BL Pessimistic','Actual delivered','Sim Realistic','Sim Optimistic','Sim Pessimistic']) {
+  for (const name of ['BL Optimistic','BL Realistic','BL Pessimistic','Actual delivered']) {
     assert.ok(workspace.includes(`name="${name}"`),`Missing ${name}`);
   }
   assert.match(panel,/onEntriesChange\?\.\(entries\)/);

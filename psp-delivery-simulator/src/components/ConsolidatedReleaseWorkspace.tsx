@@ -123,7 +123,6 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
     }
   };
 
-  const displaySimulation = dataset?.simulatedCompletionSprints !== null && dataset?.simulatedCompletionSprints !== undefined;
   const displayCF = dataset?.allEstablished === true;
   const scopeChanged = dataset != null && dataset.scopeStoryPoints !== dataset.baselineScopeStoryPoints;
   const chart = useMemo(() => dataset?.chartData ?? [], [dataset]);
@@ -181,10 +180,9 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
         <button type="button" style={{...button,padding:'6px 10px',marginLeft:'auto'}} aria-expanded={impactsExpanded}
           onClick={() => setImpactsExpanded(value => !value)}>{impactsExpanded ? 'Hide' : 'Show'} impacts ({impactRows.length})</button>
       </div>
-      {dataset.draftSourceCount > 0 && <p style={{margin:0,fontSize:12,color:'#64748b'}}>BL includes {dataset.draftSourceCount} draft source(s). A combined CF requires all sources to establish their BL.</p>}
+      {dataset.draftSourceCount > 0 && <p style={{margin:0,fontSize:12,color:'#64748b'}}>BL includes {dataset.draftSourceCount} draft source(s), including their selected delivery impacts. A combined CF requires all sources to establish their BL.</p>}
       {dataset.currentForecastError && <p role="alert" style={{color:'#b42318'}}>Current Forecast unavailable: {dataset.currentForecastError}</p>}
-      {dataset.simulationError && <p role="alert" style={{color:'#b42318'}}>Simulation unavailable: {dataset.simulationError}</p>}
-      {displaySimulation && <p style={{margin:0,fontSize:13}}>Simulated realistic completion: <strong>{sprint(dataset.simulatedCompletionSprints?.realistic ?? null)}</strong></p>}
+      {dataset.baselineForecastError && <p role="alert" style={{color:'#b42318'}}>Draft BL unavailable: {dataset.baselineForecastError}</p>}
       <div style={{display:'flex',flexWrap:'wrap',gap:12,alignItems:'flex-start',minWidth:0}}>
         <div style={{flex:'3 1 650px',minWidth:0}}>
       {viewMode === 'chart' ? <div role="img" aria-label="Consolidated delivery burn-up chart" style={{height:390,minWidth:0}}>
@@ -204,9 +202,6 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
             {displayCF && <Line name="CF Realistic" dataKey="currentRealistic" stroke="#3778e6" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>}
             {displayCF && showCFScenarios && <Line name="CF Optimistic" dataKey="currentOptimistic" stroke="#19986f" strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/>}
             {displayCF && showCFScenarios && <Line name="CF Pessimistic" dataKey="currentPessimistic" stroke="#d79b34" strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/>}
-            {displaySimulation && <Line name="Sim Realistic" dataKey="simulatedRealistic" stroke="#7c3aed" strokeDasharray="7 3" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>}
-            {displaySimulation && showBLScenarios && <Line name="Sim Optimistic" dataKey="simulatedOptimistic" stroke="#15803d" strokeDasharray="5 5" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
-            {displaySimulation && showBLScenarios && <Line name="Sim Pessimistic" dataKey="simulatedPessimistic" stroke="#b45309" strokeDasharray="5 5" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
           </LineChart>
         </ResponsiveContainer>
       </div> : <div style={{overflowX:'auto',maxHeight:480,overflowY:'auto',border:'1px solid #dbe3ee',borderRadius:10}} role="region" aria-label="Consolidated delivery table" tabIndex={0}>
@@ -216,8 +211,6 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
               ...(showBLScenarios ? [['optimistic','BL Optimistic'],['pessimistic','BL Pessimistic']] : []),
               ...(displayCF ? [['currentRealistic','CF Realistic']] : []),
               ...(displayCF && showCFScenarios ? [['currentOptimistic','CF Optimistic'],['currentPessimistic','CF Pessimistic']] : []),
-              ...(displaySimulation ? [['simulatedRealistic','Sim Realistic']] : []),
-              ...(displaySimulation && showBLScenarios ? [['simulatedOptimistic','Sim Optimistic'],['simulatedPessimistic','Sim Pessimistic']] : [])
             ] as [string,string][]).map(([key,label]) => <th key={key} scope="col" style={{position:'sticky',top:0,zIndex:1,background:'#f4f7fb',padding:'10px 12px',whiteSpace:'nowrap',borderBottom:'1px solid #cbd5e1',textAlign:key === 'sprint' ? 'left' : 'right'}}>{label}</th>)}
           </tr></thead>
           <tbody>{chart.map(point => <tr key={point.sprintNumber}>
@@ -225,8 +218,6 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
               ...(showBLScenarios ? [['optimistic',point.optimistic],['pessimistic',point.pessimistic]] : []),
               ...(displayCF ? [['currentRealistic',point.currentRealistic]] : []),
               ...(displayCF && showCFScenarios ? [['currentOptimistic',point.currentOptimistic],['currentPessimistic',point.currentPessimistic]] : []),
-              ...(displaySimulation ? [['simulatedRealistic',point.simulatedRealistic]] : []),
-              ...(displaySimulation && showBLScenarios ? [['simulatedOptimistic',point.simulatedOptimistic],['simulatedPessimistic',point.simulatedPessimistic]] : [])
             ] as [string,string | number | null][]).map(([key,value]) => <td key={key} style={{padding:'9px 12px',whiteSpace:'nowrap',borderBottom:'1px solid #e8edf4',textAlign:key === 'sprint' ? 'left' : 'right',fontWeight:key === 'sprint' ? 600 : 400}}>{typeof value === 'number' ? num(value) : value ?? '—'}</td>)}
           </tr>)}</tbody>
         </table>

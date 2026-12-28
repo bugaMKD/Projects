@@ -1,5 +1,6 @@
 import type { DraftBaselineConfig } from './DraftBaselineConfig';
 import type { HistoricalData } from './HistoricalData';
+import type { DeliveryImpactEntry } from './DeliveryImpactEntry';
 import type { TeamMember } from './TeamMember';
 import type { ReleaseChartDataset } from '../services/releaseChartData';
 
@@ -8,6 +9,8 @@ export interface EstablishedBaseline {
   readonly release: Readonly<DraftBaselineConfig>;
   readonly historical: Readonly<HistoricalData>;
   readonly sprintMembers: readonly Readonly<TeamMember>[];
+  /** Missing on historical BLs; new BLs store exact included assumptions. */
+  readonly includedImpacts?: readonly Readonly<DeliveryImpactEntry>[];
   readonly forecast: Readonly<Pick<ReleaseChartDataset, 'forecastStatus' | 'forecastFinishes' | 'scenarioThroughputs'>> & {
     readonly points: readonly Readonly<Pick<ReleaseChartDataset['chartData'][number], 'sprint' | 'sprintNumber' | 'scope' | 'optimistic' | 'realistic' | 'pessimistic'>>[];
   };
@@ -20,6 +23,7 @@ export function establishBaseline(
   sprintMembers: readonly TeamMember[],
   dataset: ReleaseChartDataset,
 ): EstablishedBaseline {
+  if (dataset.forecastError) throw new Error(dataset.forecastError);
   if (dataset.chartData[0]?.sprintNumber !== 0) throw new Error('Cannot establish an empty baseline.');
   if (dataset.chartData[0].scope !== release.scopeStoryPoints) throw new Error('Baseline scope does not match forecast.');
   const forecastPoints = dataset.chartData.map(point => Object.freeze({
@@ -34,6 +38,7 @@ export function establishBaseline(
     release: Object.freeze({ ...release }),
     historical: Object.freeze({ ...historical }),
     sprintMembers: Object.freeze(sprintMembers.map(member => Object.freeze({ ...member }))),
+    ...(dataset.baselineImpactEntries === undefined ? {} : { includedImpacts: Object.freeze(dataset.baselineImpactEntries.map(entry => Object.freeze({ ...entry }))) }),
     forecast: Object.freeze({
       forecastStatus: dataset.forecastStatus,
       forecastFinishes: Object.freeze({ ...dataset.forecastFinishes }),

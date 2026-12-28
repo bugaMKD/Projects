@@ -25,7 +25,7 @@ test('local preview remains available and baseline chart reads loaded entries', 
   assert.match(panel, /cloudMode = false/);
   assert.match(panel, /setLocalRegister\(next\)/);
   assert.match(workspace, /onEntriesChange=\{setImpactEntries\}/);
-  assert.match(workspace, /buildDeliveryImpactChart/);
+  assert.match(workspace, /impactEntries: forecastImpactEntries/);
 });
 
 test('audit history declares cloud-confirmed actor and no session-only claim in cloud mode', () => {

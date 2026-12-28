@@ -531,4 +531,31 @@ test.describe('E2E 4.0 - delivery impact management (DEV)', () => {
     await expectForecastWithoutImpacts(page);
     await expectOriginalBL(page);
   });
+
+  test('D08 - included draft impacts establish the BL; later inclusion changes only CF', async ({ page }) => {
+    const name=ownName('D08');
+    await newDraft(page,name);
+    await page.getByRole('button',{name:'Save Draft',exact:true}).click();
+    await expect(page.getByText('All draft changes saved',{exact:true})).toBeVisible(cloudWait);
+    await waitImpactReady(page);
+    await expectForecast(page,[12,10,8],[9,10,13]);
+    await addImpact(page,{title:'Known delivery delay',category:'risk',mechanism:'throughput',start:0.5,end:3.5,value:50});
+    await expectForecast(page,[12,10,8],[10,12,14]);
+    await expect(chart(page).getByText('Sim Realistic',{exact:true})).toHaveCount(0);
+    await setInclusion(page,'Known delivery delay',false);
+    await expectForecast(page,[12,10,8],[9,10,13]);
+    await setInclusion(page,'Known delivery delay',true);
+    await expectForecast(page,[12,10,8],[10,12,14]);
+    await establish(page);
+    await expectForecast(page,[12,10,8],[10,12,14],true);
+    await expectImpactForecast(page,12);
+    await setInclusion(page,'Known delivery delay',false);
+    await expectImpactForecast(page,10);
+    await expectForecast(page,[12,10,8],[10,12,14],true);
+    await reopen(page,name);
+    await expectImpactForecast(page,10);
+    await expectForecast(page,[12,10,8],[10,12,14],true);
+    await page.getByText('BL delivery impacts: 1',{exact:true}).click();
+    await expect(page.getByText('Known delivery delay · 50% affected · after S0.5–S3.5',{exact:true})).toBeVisible();
+  });
 });

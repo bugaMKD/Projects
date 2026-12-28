@@ -3,7 +3,6 @@ import { HeadingHelp } from './components/HeadingHelp';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { capacityBuckets } from './mockData';
 import { buildReleaseChartDataset } from './services/releaseChartData';
-import { buildDeliveryImpactChart } from './services/deliveryImpactChart';
 import { buildCurrentForecastDataset } from './services/currentForecastDataset';
 import type { DeliveryImpactEntry } from './models/DeliveryImpactEntry';
 import type { ImpactRegister } from './models/DeliveryImpactAudit';
@@ -63,7 +62,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
   const savedActuals = session.saved.completedSprintPoints;
   const established = session.saved.establishedBaseline;
   const [impactEntries, setImpactEntries] = useState<DeliveryImpactEntry[]>([]);
-  const [showAllSimulated, setShowAllSimulated] = useState(false);
+  const [impactFormOpen, setImpactFormOpen] = useState(false);
   const [showBLScenarios, setShowBLScenarios] = useState(false);
   const [showCFScenarios, setShowCFScenarios] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<'planning' | 'history'>('planning');
@@ -103,20 +102,28 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
   const [capacityForm, setCapacityForm] = useState(() => createDraftSprintCapacityForm(initial.sprintMembers));
   const [validSprintMembers, setValidSprintMembers] = useState(() => initial.sprintMembers.map(m => ({...m})));
   const capacityValidation = useMemo(() => parseDraftSprintCapacityForm(capacityForm), [capacityForm]);
-  const draftData = useMemo(() => established ? null : buildReleaseChartDataset({
-    originalScopeStoryPoints: validDraft.scopeStoryPoints,
-    historical: validHistorical,
-    originalSprintMembers: validSprintMembers,
-    variationPercent: validDraft.variationPercent,
-    completedSprintPoints: completedActuals,
-  }), [established, validDraft, validHistorical, validSprintMembers, completedActuals]);
+  // Cloud draft impacts must be confirmed, except for a new unsaved release
+  // which cannot yet own impacts. Never treat an unavailable saved register as empty.
+  const forecastImpactEntries = impactCloudMode ? (session.persisted ? impactRegister?.entries : []) : impactEntries;
+  const draftData = useMemo(() => {
+    if (established) return null;
+    const draft = buildReleaseChartDataset({
+      originalScopeStoryPoints: validDraft.scopeStoryPoints,
+      historical: validHistorical,
+      originalSprintMembers: validSprintMembers,
+      variationPercent: validDraft.variationPercent,
+      completedSprintPoints: completedActuals,
+      impactEntries: forecastImpactEntries ?? [],
+    });
+    if (forecastImpactEntries) return draft;
+    const unknown = { optimistic:null, realistic:null, pessimistic:null };
+    return { ...draft, forecastStatus:'not-forecastable' as const, forecastError:'Delivery impacts have not loaded. Reopen the release to retry.',
+      forecastFinishes:unknown, originalAtCurrentSprint:unknown,
+      chartData:draft.chartData.map(point => ({ ...point, ...unknown })) };
+  }, [established, validDraft, validHistorical, validSprintMembers, completedActuals, forecastImpactEntries]);
   const data = useMemo(() => established
     ? buildEstablishedBaselineDataset(established, completedActuals)
     : draftData!, [established, completedActuals, draftData]);
-  // Draft releases retain their existing preview, because no CF exists before establishment.
-  const impactChart = useMemo(() => established ? null : buildDeliveryImpactChart(
-    data, validDraft.scopeStoryPoints, completedActuals, impactEntries,
-  ), [data, established, validDraft.scopeStoryPoints, completedActuals, impactEntries]);
   // Preserve baseline capacity for reference; current capacity follows applied planning inputs.
   const baselineCapacity = useMemo(() => summarizeReleaseCapacity(
     established?.historical ?? validHistorical,
@@ -161,7 +168,6 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
   }), [validDraft, validSprintMembers]);
   // In cloud mode use only confirmed register data; a missing register must not
   // masquerade as a forecast with zero impacts.
-  const forecastImpactEntries = impactCloudMode ? impactRegister?.entries : impactEntries;
   const { dataset: currentForecast, error: currentForecastError } = useMemo(() => {
     if (!established) return { dataset: null, error: null };
     if (!forecastImpactEntries) return { dataset: null, error: 'Delivery impacts have not loaded. Reopen the release to retry.' };
@@ -171,12 +177,11 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
       return { dataset: null, error: cause instanceof Error ? cause.message : 'Unable to calculate Current Forecast.' };
     }
   }, [established, currentPlan, completedActuals, forecastImpactEntries]);
-  const chartData = currentForecast?.chartData ?? impactChart?.chartData ?? data.chartData.map(point => ({ ...point, currentScope: displayedRelease.scopeStoryPoints }));
+  const chartData = currentForecast?.chartData ?? data.chartData.map(point => ({ ...point, currentScope: displayedRelease.scopeStoryPoints }));
   const expectedRealisticCompletion = established
     ? currentForecast?.forecastFinishes.realistic ?? null
     : data.forecastFinishes.realistic;
   const scopeChanged = !!established && baselineScope !== displayedRelease.scopeStoryPoints;
-  const hasIncludedImpacts = !established && impactEntries.some(e => !e.isDeleted && e.isAffectingDelivery);
   const dirty = established
     ? hasUnsavedCurrentPlanChanges(session, currentPlan) || !eligibility.allowed || editingCapacityMemberId !== null
     : hasUnsavedDraftChanges({ ...session, committed: currentInputs }) || !eligibility.allowed;
@@ -185,6 +190,8 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
   const pendingSprintCorrection = editingSprintIndex !== null;
   const canEditActuals = session.persisted && !dirty;
   const planEditingBlocked = saving || (established !== null && (!!impactPending || actualPreviewDirty || pendingSprintCorrection || pendingSprintEntry));
+  const canEstablish = !established && !!draftData && !draftData.forecastError && eligibility.allowed && !saving &&
+    !impactPending && !impactFormOpen && !actualPreviewDirty && !pendingSprintCorrection && !pendingSprintEntry && editingCapacityMemberId === null;
   const canSaveCurrentPlan = !!established && session.persisted && dirty && eligibility.allowed && editingCapacityMemberId === null && !planEditingBlocked;
   const parseField = (text: string, label: string): number => {
     if (!text.trim() || !Number.isFinite(Number(text)) || Number(text) < 0) throw new Error(`${label} must be non-negative.`);
@@ -260,7 +267,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
     setActionError(null);
   };
   const establish = () => {
-    if (saving || established || !draftData || !eligibility.allowed || actualPreviewDirty || pendingSprintCorrection) return;
+    if (!canEstablish || !draftData) return;
     void runSave(() => {
       const snapshot = establishBaseline(validDraft, validHistorical, validSprintMembers, draftData);
       return onEstablishBaseline(currentInputs, snapshot);
@@ -420,10 +427,10 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
         </div>
         
       </section>
-      <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} planningLocked={!!established && dirty} onEntriesChange={setImpactEntries}
+      <DeliveryImpactPanel scopeStoryPoints={displayedRelease.scopeStoryPoints} planningLocked={saving || (!!established && dirty)} onEntriesChange={setImpactEntries} onEditingChange={setImpactFormOpen}
         cloudMode={impactCloudMode} remoteRegister={impactRegister} remotePending={impactPending}
         remoteError={impactError} protectedEntryIds={protectedImpactIds} onCommit={onImpactCommit} />
-      <section className="panel chart-panel psp-chart-pane" style={{gridColumn:'1 / -1'}}><SectionHeading eyebrow={established ? '01 / Established BL · Current Forecast · Actuals' : '01 / Draft BL vs reality'} title="Release burn-up" description="Established BL lines are frozen and dotted. Current Forecast (CF) uses matching scenario colours and solid lines, and begins at Now and uses actual delivery, current scope, variation and applied team capacity. Show or hide each forecast's optimistic and pessimistic lines independently. Included delivery-impact windows after Now are integrated into CF. Before establishment the draft retains its separate impact preview." />
+      <section className="panel chart-panel psp-chart-pane" style={{gridColumn:'1 / -1'}}><SectionHeading eyebrow={established ? '01 / Established BL · Current Forecast · Actuals' : '01 / Draft BL vs reality'} title="Release burn-up" description="Established BL lines are frozen and dotted. Current Forecast (CF) uses matching scenario colours and solid lines, and begins at Now and uses actual delivery, current scope, variation and applied team capacity. Show or hide each forecast's optimistic and pessimistic lines independently. Included delivery-impact windows after Now are integrated into CF. Before establishment included impacts shape the draft BL from Start; the established snapshot is frozen." />
         {established && <div aria-label="Forecast visibility" style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',margin:'4px 0 6px',fontSize:12}}>
           <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showBLScenarios} onChange={e => setShowBLScenarios(e.target.checked)}/> Show BL optimistic and pessimistic</label>
           <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showCFScenarios} onChange={e => setShowCFScenarios(e.target.checked)}/> Show CF optimistic and pessimistic</label>
@@ -431,11 +438,8 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
         {currentForecastError && <p role="alert" style={{fontSize:12,color:'#b42318'}}>Current Forecast unavailable: {currentForecastError}</p>}
         {currentForecast?.unavailableReason && <p role="status" style={{fontSize:12,color:'#9a6700'}}>CF not forecastable: {currentForecast.unavailableReason === 'no-capacity' ? 'No delivery capacity.' : 'Forecast exceeds the safe sprint horizon.'}</p>}
         {established && !!currentForecast?.includedImpactCount && <p role="status" style={{fontSize:12,color:'#64738b',margin:'4px 0'}}>CF includes {currentForecast.includedImpactCount} delivery impact{currentForecast.includedImpactCount === 1 ? '' : 's'} with future windows.</p>}
-        {hasIncludedImpacts && impactChart && <div style={{display:'flex',alignItems:'center',gap:14,flexWrap:'wrap',margin:'6px 0',fontSize:12}}>
-          <label style={{display:'flex',alignItems:'center',gap:6}}><input type="checkbox" checked={showAllSimulated} onChange={e => setShowAllSimulated(e.target.checked)}/> Show simulated optimistic and pessimistic</label>
-          {impactChart.error ? <span role="alert" style={{color:'#b42318'}}>Simulation not applied: {impactChart.error}</span> :
-            <span role="status">Simulated realistic completion: {formatFinish(impactChart.completionSprints?.realistic ?? null)} · {impactCloudMode ? 'Supabase-backed outlook' : 'Session preview (not saved)'}</span>}
-        </div>}
+        {!established && draftData?.forecastError && <p role="alert" style={{fontSize:12,color:'#b42318'}}>Draft BL unavailable: {draftData.forecastError}</p>}
+        {!established && draftData && draftData.baselineImpactEntries && draftData.baselineImpactEntries.length > 0 && !draftData.forecastError && <p role="status" style={{fontSize:12,color:'#64738b',margin:'4px 0'}}>Draft BL includes {draftData.baselineImpactEntries.length} delivery impact{draftData.baselineImpactEntries.length === 1 ? '' : 's'}.</p>}
         <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><LineChart data={chartData} margin={{top:16,right:16,bottom:12,left:0}}>
           <CartesianGrid stroke="#e8edf4" strokeDasharray="3 5" vertical={false}/>
           <XAxis dataKey="sprint" tickLine={false} axisLine={false} tick={{fill:'#64738b',fontSize:12}} dy={10}/>
@@ -451,9 +455,6 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
           {currentForecast && <Line name="CF Realistic" type="linear" dataKey="currentRealistic" stroke="#3778e6" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>}
           {currentForecast && showCFScenarios && <Line name="CF Optimistic" type="linear" dataKey="currentOptimistic" stroke="#19986f" strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/>}
           {currentForecast && showCFScenarios && <Line name="CF Pessimistic" type="linear" dataKey="currentPessimistic" stroke="#d79b34" strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/>}
-          {hasIncludedImpacts && impactChart && !impactChart.error && <Line name="Sim Realistic" type="linear" dataKey="simulatedRealistic" stroke="#7c3aed" strokeWidth={3} strokeDasharray="7 3" dot={false} connectNulls={false} isAnimationActive={false}/>}
-          {hasIncludedImpacts && impactChart && !impactChart.error && showAllSimulated && <Line name="Sim Optimistic" type="linear" dataKey="simulatedOptimistic" stroke="#15803d" strokeWidth={2} strokeDasharray="5 5" dot={false} connectNulls={false} isAnimationActive={false}/>}
-          {hasIncludedImpacts && impactChart && !impactChart.error && showAllSimulated && <Line name="Sim Pessimistic" type="linear" dataKey="simulatedPessimistic" stroke="#b45309" strokeWidth={2} strokeDasharray="5 5" dot={false} connectNulls={false} isAnimationActive={false}/>}
           <Line name="Actual delivered" type="linear" dataKey="actual" stroke="#15213b" strokeWidth={3.5} dot={{r:3.5,fill:'#15213b',strokeWidth:1}} connectNulls={false} isAnimationActive={false}/>
         </LineChart></ResponsiveContainer></div>
       </section>
@@ -474,7 +475,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
             <Metric title="QA potential throughput" value={`${formatStoryPoints(currentCapacity.qa.potentialStoryPointsPerSprint)} SP/sprint`} help="Historical QA productivity × planned QA effective days" />
             <Metric title="Forecasted realistic velocity" value={`${formatStoryPoints(currentVelocity)} SP/sprint`} help="Lower of SE and QA potential throughput, before time-bound delivery impacts affect the forecast." />
             
-            <Metric title="Expected realistic completion" value={formatFinish(expectedRealisticCompletion)} detail={established ? `CF · BL: ${formatFinish(data.forecastFinishes.realistic)}` : undefined} help={established ? 'Current Forecast from Now includes future delivery-impact windows. Frozen BL forecast shown for comparison.' : 'Calculated from applied Draft BL inputs'} />
+            <Metric title="Expected realistic completion" value={formatFinish(expectedRealisticCompletion)} detail={established ? `CF · BL: ${formatFinish(data.forecastFinishes.realistic)}` : undefined} help={established ? 'Current Forecast from Now includes future delivery-impact windows. Frozen BL forecast shown for comparison.' : 'Calculated from applied Draft BL inputs and included impacts'} />
           </div>
           <p role="status" style={{fontSize:12,color:'#475569',margin:'12px 0 0'}}>
             <strong>{established ? 'Capacity impact vs established BL:' : 'Capacity impact vs saved team setup:'}</strong> {velocityDeltaLabel}.
@@ -485,8 +486,8 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
               style={{padding:'11px 18px',border:'1px solid #2563eb',borderRadius:8,color:'#2563eb',background:'#fff',fontWeight:700,cursor:eligibility.allowed?'pointer':'not-allowed'}}>
               Save Draft
             </button>
-            <button type="button" disabled={saving || !eligibility.allowed || actualPreviewDirty || pendingSprintCorrection} onClick={establish}
-              style={{padding:'11px 18px',border:0,borderRadius:8,background:eligibility.allowed?'#2563eb':'#94a3b8',color:'white',fontWeight:700,cursor:eligibility.allowed?'pointer':'not-allowed'}}>
+            <button type="button" disabled={!canEstablish} onClick={establish}
+              style={{padding:'11px 18px',border:0,borderRadius:8,background:canEstablish?'#2563eb':'#94a3b8',color:'white',fontWeight:700,cursor:eligibility.allowed?'pointer':'not-allowed'}}>
               Establish Baseline
             </button>
           </div></>}{established && <div aria-label="Current plan actions" style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12}}>
@@ -496,6 +497,7 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
           {!established && <p role="status" style={{fontSize:13,color:dirty?'#9a6700':'#166534',margin:'4px 0'}}>{dirty ? 'Unsaved changes' : 'All draft changes saved'}</p>}
           {saving && <p role="status" style={{fontSize:13,color:"#475569"}}>Saving…</p>}
           {actionError && <p role="alert" style={{fontSize:13,color:'#b42318',margin:'4px 0'}}>{actionError}</p>}
+          {!established && impactFormOpen && <p role="status" style={{fontSize:12}}>Save or cancel the open delivery impact before establishing BL.</p>}
           {!eligibility.allowed && <p role="alert" style={{fontSize:13,color:'#b42318',margin:'4px 0'}}>{established ? eligibility.reason?.replace('before establishing BL', 'before saving the current plan') : eligibility.reason}</p>}
           {established && <><strong role="status" style={{fontSize:13,color:'#166534'}}>Baseline established · Inputs locked</strong><span role="status" style={{fontSize:13,color:dirty?'#9a6700':'#166534',marginLeft:12}}>{dirty ? 'Unsaved current plan changes' : 'All current plan changes saved'}</span></>}
         </div></section>
@@ -574,7 +576,11 @@ export default function ReleaseWorkspace({ session, onSaveDraft, onSaveCurrentPl
         })}</tbody></table></div>
       </section>
       <div className="lower-grid">
-        <section className="panel"><SectionHeading eyebrow={established ? '04 / Established BL outlook' : '04 / Draft BL delivery outlook'} title={established ? "Established BL completion forecast" : "Draft BL completion forecast"} description="Calculated completion sprints from scope, variation, historical productivity and per-sprint SE/QA capacity. Once established, actual delivery does not recalculate them." />
+        <section className="panel"><SectionHeading eyebrow={established ? '04 / Established BL outlook' : '04 / Draft BL delivery outlook'} title={established ? "Established BL completion forecast" : "Draft BL completion forecast"} description="Completion sprints reflect scope, variation, capacity and included impact assumptions. Rates show nominal team capacity before time-bound impacts. Once established, actual delivery does not recalculate BL." />
+          {established && <details style={{fontSize:12,margin:'4px 0 8px'}}>
+            <summary style={{cursor:'pointer',color:'#64748b'}}>BL delivery impacts: {established.includedImpacts === undefined ? 'Not recorded (legacy BL)' : established.includedImpacts.length}</summary>
+            {established.includedImpacts?.map(entry => <div key={entry.id} style={{margin:'4px 0'}}>{entry.title} · {entry.mechanism === 'throughput' ? `${entry.deliveryAffectedPercent}% affected` : `${entry.blockedStoryPoints} SP blocked`} · after S{entry.start}–S{entry.end}</div>)}
+          </details>}
           <div className="forecast-rows">{[
             {label:'BL Optimistic',sprint:data.forecastFinishes.optimistic,rate:data.scenarioThroughputs.optimistic,color:'#19986f'},
             {label:'BL Realistic',sprint:data.forecastFinishes.realistic,rate:data.scenarioThroughputs.realistic,color:'#3778e6'},

@@ -37,9 +37,9 @@ test('current scope and capacity metrics preview applied inputs; BL stays frozen
   assert.match(workspace, /const displayedRelease = validDraft/);
   assert.match(workspace, /const baselineScope = established\?\.release\.scopeStoryPoints \?\? validDraft\.scopeStoryPoints/);
   assert.match(workspace, /buildEstablishedBaselineDataset\(established, completedActuals\)/);
-  assert.match(workspace, /DeliveryImpactPanel scopeStoryPoints=\{displayedRelease.scopeStoryPoints\} planningLocked=\{!!established && dirty\}/);
+  assert.match(workspace, /DeliveryImpactPanel scopeStoryPoints=\{displayedRelease.scopeStoryPoints\} planningLocked=\{saving \|\| \(!!established && dirty\)\}/);
   assert.match(workspace, /buildCurrentForecastDataset\(established, currentPlan, completedActuals, forecastImpactEntries\)/);
-  assert.match(workspace, /impactCloudMode \? impactRegister\?\.entries : impactEntries/);
+  assert.match(workspace, /impactCloudMode \? \(session.persisted \? impactRegister\?\.entries : \[\]\) : impactEntries/);
   assert.match(workspace, /Delivery impacts have not loaded/);
   assert.match(workspace, /const currentVelocity = currentCapacity\.realisticStoryPointsPerSprint/);
 });

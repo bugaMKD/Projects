@@ -1,3 +1,4 @@
+import { parseDeliveryImpactEntry, type ImpactCategory, type ImpactMechanism } from '../models/DeliveryImpactEntry';
 import { sameJsonValue } from '../models/JsonValueEquality';
 import { RELEASE_SCHEMA_VERSION, type ReleaseCollectionV1, type ReleaseRecord } from '../models/ReleaseRecord';
 import { validEffort } from '../models/SprintResult';
@@ -59,6 +60,22 @@ function validateBaseline(x: unknown): boolean {
     if (!nonnegative(rates[scenario])) return false;
   }
   const scope = (x.release as Record<string, unknown>).scopeStoryPoints;
+  if (x.includedImpacts !== undefined) {
+    if (!Array.isArray(x.includedImpacts) || !x.includedImpacts.every(entry => {
+      if (!object(entry) || !nonEmpty(entry.id) || !str(entry.title) || !str(entry.notes) ||
+        !str(entry.category) || !str(entry.mechanism) || !number(entry.start) || !number(entry.end) ||
+        !(entry.externalUrl === null || str(entry.externalUrl)) ||
+        typeof entry.isActive !== 'boolean' || entry.isDeleted !== false || entry.isAffectingDelivery !== true) return false;
+      const value = entry.mechanism === 'throughput' ? entry.deliveryAffectedPercent : entry.blockedStoryPoints;
+      if (!number(value)) return false;
+      try {
+        const parsed = parseDeliveryImpactEntry({title:entry.title, category:entry.category as ImpactCategory,
+          mechanism:entry.mechanism as ImpactMechanism, start:String(entry.start), end:String(entry.end),
+          value:String(value), notes:entry.notes, externalUrl:entry.externalUrl ?? ''}, entry.id, scope as number);
+        return sameJsonValue(entry, {...parsed, isActive:entry.isActive});
+      } catch { return false; }
+    }) || new Set(x.includedImpacts.map(e => e.id)).size !== x.includedImpacts.length) return false;
+  }
   return forecast.points.every((p, i) => object(p) && p.sprintNumber === i &&
     p.sprint === (i === 0 ? 'Start' : `S${i}`) && p.scope === scope &&
     ['optimistic', 'realistic', 'pessimistic'].every(k => p[k] === null || nonnegative(p[k])));

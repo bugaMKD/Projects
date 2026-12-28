@@ -16,16 +16,14 @@ test('Iteration 6.3: table uses existing computed chart points, no new calculati
   assert.match(ui, /const chart = useMemo\(\(\) => dataset\?\.chartData \?\? \[\], \[dataset\]\)/);
   assert.match(ui, /<tbody>\{chart\.map\(point =>/);
   for (const key of ['scope','actual','realistic','optimistic','pessimistic',
-    'currentScope','currentRealistic','currentOptimistic','currentPessimistic','simulatedRealistic','simulatedOptimistic','simulatedPessimistic']) {
+    'currentScope','currentRealistic','currentOptimistic','currentPessimistic']) {
     assert.ok(ui.includes(`point.${key}`), `Missing data field ${key}`);
   }
   assert.match(ui, /typeof value === 'number' \? num\(value\) : value \?\? '—'/);
 });
 
-test('Iteration 6.3: scenario and simulated column visibility matches the chart', () => {
+test('Iteration 6.3: scenario column visibility matches the chart', () => {
   assert.match(ui, /showBLScenarios \? \[\['optimistic','BL Optimistic'\]/);
-  assert.match(ui, /displaySimulation \? \[\['simulatedRealistic','Sim Realistic'\]\]/);
-  assert.match(ui, /displaySimulation && showBLScenarios \? \[\['simulatedOptimistic','Sim Optimistic'\]/);
 });
 
 test('established BL and CF have independent scenario toggles with matched table columns', () => {
