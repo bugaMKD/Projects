@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { ConsolidatedRelease } from '../models/ConsolidatedRelease';
@@ -6,18 +6,26 @@ import type { ConsolidatedReleaseDataset, ConsolidatedSource } from '../services
 import { aggregateConsolidatedRelease } from '../services/consolidatedReleaseAggregation';
 import { SupabaseReleaseRepository } from '../repositories/SupabaseReleaseRepository';
 import { SupabaseDeliveryImpactRepository } from '../repositories/SupabaseDeliveryImpactRepository';
+import { getCurrentReleaseInputs, type ReleaseRecord } from '../models/ReleaseRecord';
+import type { ImpactRegister } from '../models/DeliveryImpactAudit';
+import { buildImpactOverview, saveOverviewImpactInclusion, type ImpactOverviewRow, type ImpactOverviewOwnerMap } from '../services/consolidatedImpactOverview';
+import { ConsolidatedImpactOverview } from './ConsolidatedImpactOverview';
+
+type LoadedSource = { release: ReleaseRecord; register: ImpactRegister; repository: SupabaseDeliveryImpactRepository };
+type LoadedImpacts = { sources: LoadedSource[]; owners: ImpactOverviewOwnerMap };
 
 const card: React.CSSProperties = { border: '1px solid #dbe3ee', borderRadius: 12, padding: 18, background: '#fff' };
 const button: React.CSSProperties = { border: '1px solid #b8c6d8', borderRadius: 8, padding: '9px 13px', background: '#fff', color: '#23364f', cursor: 'pointer', font: 'inherit' };
 const num = (value: number) => Number(value.toFixed(2)).toLocaleString();
 const sprint = (value: number | null) => value === null ? 'Not forecastable' : value === 0 ? 'Start' : `Sprint ${value}`;
 
-/** Iteration 3: read-only consolidated delivery outlook. Never writes source releases or their baselines. */
-export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, embedded = false }: {
+/** Consolidated outlook: source plans and BL remain read-only; only audited impact inclusion can be changed here. */
+export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, embedded = false, onSavingChange }: {
   client: SupabaseClient;
   consolidated: ConsolidatedRelease;
   onClose: () => void;
   embedded?: boolean;
+  onSavingChange?: (saving: boolean) => void;
 }) {
   const [dataset, setDataset] = useState<ConsolidatedReleaseDataset | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -25,25 +33,50 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
   const [showBLScenarios, setShowBLScenarios] = useState(false);
   const [showCFScenarios, setShowCFScenarios] = useState(false);
   const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart');
+  const [loadedImpacts, setLoadedImpacts] = useState<LoadedImpacts | null>(null);
+  const [impactsExpanded, setImpactsExpanded] = useState(true);
+  const [pendingImpactId, setPendingImpactId] = useState<string | null>(null);
+  const [impactError, setImpactError] = useState<string | null>(null);
+  const saveLock = useRef(false);
+  const activeRef = useRef(false);
+  const impactRows = useMemo(() => loadedImpacts ? buildImpactOverview(loadedImpacts.sources.map(({release,register}) => {
+    const inputs = getCurrentReleaseInputs(release);
+    return { releaseId:release.id, releaseName:inputs.release.releaseName, scopeStoryPoints:inputs.release.scopeStoryPoints,
+      completedSprints:release.completedSprintPoints.length, register };
+  }), loadedImpacts.owners) : [], [loadedImpacts]);
 
   const load = useCallback(async (isActive: () => boolean) => {
     setLoading(true);
     setError(null);
     setDataset(null);
+    setLoadedImpacts(null);
     try {
       // A new repository per request avoids reusing stale optimistic-lock revisions.
       const releases = new SupabaseReleaseRepository(client);
-      const impacts = new SupabaseDeliveryImpactRepository(client);
+      const loaded: LoadedSource[] = [];
       const sources: ConsolidatedSource[] = [];
       for (const id of consolidated.sourceReleaseIds) {
         const release = await releases.getRelease(id);
         if (!release) throw new Error(`An individual source release (${id}) is missing or inaccessible.`);
         // Use a confirmed impact register for each source; archived impacts remain excluded.
+        const impacts = new SupabaseDeliveryImpactRepository(client);
         const impactRegister = await impacts.load(id);
+        loaded.push({ release, register: impactRegister, repository: impacts });
         sources.push({ release, impacts: impactRegister.entries });
       }
       const next = aggregateConsolidatedRelease(consolidated, sources);
-      if (isActive()) setDataset(next);
+      let owners: ImpactOverviewOwnerMap = new Map();
+      try {
+        const ids = loaded.flatMap(source => source.register.entries.map(entry => entry.id));
+        if (ids.length) owners = await loaded[0].repository.findImpactOwners(ids);
+      } catch (cause) {
+        // A failed ownership lookup disables compact toggles, not the confirmed outlook.
+        if (isActive()) setImpactError(current => current ?? (cause instanceof Error ? cause.message : 'Unable to verify impact ownership.'));
+      }
+      if (isActive()) {
+        setLoadedImpacts({ sources:loaded, owners });
+        setDataset(next);
+      }
     } catch (cause) {
       if (isActive()) setError(cause instanceof Error ? cause.message : 'Unable to load consolidated outlook.');
     } finally {
@@ -53,9 +86,42 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
 
   useEffect(() => {
     let active = true;
+    activeRef.current = true;
     void load(() => active);
-    return () => { active = false; };
+    return () => { active = false; activeRef.current = false; };
   }, [load]);
+
+  const toggleImpact = async (row: ImpactOverviewRow, included: boolean) => {
+    if (!loadedImpacts || loading || saveLock.current || row.disabledReason) return;
+    saveLock.current = true;
+    setPendingImpactId(row.id);
+    setImpactError(null);
+    onSavingChange?.(true);
+    const nextRegisters = new Map(loadedImpacts.sources.map(source => [source.release.id, source.register]));
+    try {
+      await saveOverviewImpactInclusion(row, included,
+        id => loadedImpacts.sources.find(source => source.release.id === id)!.repository,
+        (id, register) => { nextRegisters.set(id, register); },
+        'Pending server identity', new Date().toISOString(), row.members.map(() => crypto.randomUUID()));
+      if (!activeRef.current) return;
+      const confirmedSources = loadedImpacts.sources.map(source => ({ ...source, register: nextRegisters.get(source.release.id)! }));
+      const sources: ConsolidatedSource[] = confirmedSources.map(({ release, register }) => ({ release, impacts: register.entries }));
+      const next = aggregateConsolidatedRelease(consolidated, sources);
+      // The chart/table and all metrics advance from the same confirmed dataset.
+      setLoadedImpacts({ ...loadedImpacts, sources: confirmedSources });
+      setDataset(next);
+    } catch (cause) {
+      if (activeRef.current) {
+        // A shared write may have partly succeeded. Never keep an unverified forecast.
+        setImpactError(cause instanceof Error ? cause.message : 'Unable to save forecast inclusion.');
+        await load(() => activeRef.current);
+      }
+    } finally {
+      saveLock.current = false;
+      if (activeRef.current) setPendingImpactId(null);
+      onSavingChange?.(false);
+    }
+  };
 
   const displaySimulation = dataset?.simulatedCompletionSprints !== null && dataset?.simulatedCompletionSprints !== undefined;
   const displayCF = dataset?.allEstablished === true;
@@ -66,14 +132,15 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
   return <section aria-label="Consolidated Release Workspace" style={{ ...card, display:'grid', gap:16, marginTop:18 }}>
     <div style={{ display:'flex', gap:12, flexWrap:'wrap', justifyContent:'space-between', alignItems:'center' }}>
       {embedded ? <p style={{margin:0,color:'#617188',fontSize:13}}>Latest saved source data loaded on opening or refresh</p> :
-        <div><small style={{color:'#64748b'}}>Consolidated Delivery / Read-only</small><h2 style={{margin:'5px 0'}}>{consolidated.name}</h2>
+        <div><small style={{color:'#64748b'}}>Consolidated Delivery</small><h2 style={{margin:'5px 0'}}>{consolidated.name}</h2>
           <p style={{margin:0,color:'#617188',fontSize:13}}>{consolidated.sourceReleaseIds.length} individual releases · Latest saved data loaded on opening or refresh</p></div>}
       <div style={{display:'flex',gap:8}}>
-        <button type="button" style={button} disabled={loading} onClick={() => { void load(() => true); }}>Refresh outlook</button>
-        {!embedded && <button type="button" style={button} onClick={onClose}>Close</button>}
+        <button type="button" style={button} disabled={loading || pendingImpactId !== null} onClick={() => { setImpactError(null); void load(() => activeRef.current); }}>Refresh outlook</button>
+        {!embedded && <button type="button" style={button} disabled={pendingImpactId !== null} onClick={onClose}>Close</button>}
       </div>
     </div>
     {loading && <p role="status">Loading individual releases and delivery impacts…</p>}
+    {impactError && <p role="alert" style={{color:'#b42318'}}>{impactError}</p>}
     {error && <p role="alert" style={{color:'#b42318'}}>{error}</p>}
     {!loading && dataset && <>
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(165px,1fr))',gap:12}} aria-label="Consolidated delivery metrics">
@@ -111,11 +178,15 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
           <input type="checkbox" checked={showCFScenarios} onChange={event => setShowCFScenarios(event.target.checked)} />
           Show CF optimistic and pessimistic
         </label>}
+        <button type="button" style={{...button,padding:'6px 10px',marginLeft:'auto'}} aria-expanded={impactsExpanded}
+          onClick={() => setImpactsExpanded(value => !value)}>{impactsExpanded ? 'Hide' : 'Show'} impacts ({impactRows.length})</button>
       </div>
       {dataset.draftSourceCount > 0 && <p style={{margin:0,fontSize:12,color:'#64748b'}}>BL includes {dataset.draftSourceCount} draft source(s). A combined CF requires all sources to establish their BL.</p>}
       {dataset.currentForecastError && <p role="alert" style={{color:'#b42318'}}>Current Forecast unavailable: {dataset.currentForecastError}</p>}
       {dataset.simulationError && <p role="alert" style={{color:'#b42318'}}>Simulation unavailable: {dataset.simulationError}</p>}
       {displaySimulation && <p style={{margin:0,fontSize:13}}>Simulated realistic completion: <strong>{sprint(dataset.simulatedCompletionSprints?.realistic ?? null)}</strong></p>}
+      <div style={{display:'flex',flexWrap:'wrap',gap:12,alignItems:'flex-start',minWidth:0}}>
+        <div style={{flex:'3 1 650px',minWidth:0}}>
       {viewMode === 'chart' ? <div role="img" aria-label="Consolidated delivery burn-up chart" style={{height:390,minWidth:0}}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chart} margin={{top:16,right:16,bottom:15,left:0}}>
@@ -160,6 +231,12 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
           </tr>)}</tbody>
         </table>
       </div>}
+        </div>
+        {impactsExpanded && <div style={{flex:'1 1 250px',minWidth:0}}>
+          <ConsolidatedImpactOverview rows={impactRows} pendingId={pendingImpactId} disabled={pendingImpactId !== null || loading}
+            onToggle={(row,included) => { void toggleImpact(row,included); }}/>
+        </div>}
+      </div>
       <p style={{margin:0,fontSize:12,color:'#64748b'}}>Arithmetic roll-up of independent team forecasts. SP are not normalized between teams. Sources must maintain aligned sprints and nonoverlapping scope.</p>
       <h3 style={{margin:'8px 0 0'}}>Individual release breakdown</h3>
       <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse',textAlign:'left',fontSize:13}}>
@@ -175,7 +252,7 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
           <td style={{padding:9}}>{source.completedSprints}</td>
         </tr>)}</tbody>
       </table></div>
-      <p style={{margin:0,fontSize:12,color:'#64748b'}}>Read-only outlook. Edit current scope and capacity in individual releases; manage impacts in Delivery Impacts.</p>
+      <p style={{margin:0,fontSize:12,color:'#64748b'}}>Edit current scope and capacity in individual releases; manage impact details in Delivery Impacts.</p>
     </>}
   </section>;
 }

@@ -67,17 +67,29 @@ export class SupabaseDeliveryImpactRepository {
    * RLS restricts this lookup to releases belonging to the signed-in owner.
    */
   async findSharedImpactIds(releaseId: string, ids: readonly string[]): Promise<string[]> {
-    const owner = await this.owner();
     if (!releaseId.trim()) throw new Error('Release ID is required.');
-    if (ids.length === 0) return [];
+    const releasesByImpact = await this.findImpactOwners(ids);
+    return [...new Set(ids)].filter(id => id.startsWith('shared-') ||
+      (releasesByImpact.get(id)?.size ?? 0) > 1);
+  }
+
+  /** Verified owner-release sets, including archived entries. Never assume that
+   * the current consolidated selection contains all owners of a shared impact. */
+  async findImpactOwners(ids: readonly string[]): Promise<Map<string, Set<string>>> {
+    const owner = await this.owner();
     const unique = [...new Set(ids)];
     const rows: { release_id: string; impact_id: string }[] = [];
     // Keep .in queries within a practical PostgREST size limit.
     for (let i = 0; i < unique.length; i += 100) {
-      const { data, error } = await this.client.from('psp_delivery_impacts')
-        .select('release_id,impact_id').eq('owner_id', owner).in('impact_id', unique.slice(i, i + 100));
-      if (error) throw new Error(`Cannot verify shared-impact ownership: ${error.message}`);
-      rows.push(...(data ?? []));
+      const pageSize = 500;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await this.client.from('psp_delivery_impacts')
+          .select('release_id,impact_id').eq('owner_id', owner).in('impact_id', unique.slice(i, i + 100))
+          .order('impact_id').order('release_id').range(offset, offset + pageSize - 1);
+        if (error) throw new Error(`Cannot verify shared-impact ownership: ${error.message}`);
+        rows.push(...(data ?? []));
+        if ((data?.length ?? 0) < pageSize) break;
+      }
     }
     const releasesByImpact = new Map<string, Set<string>>();
     for (const row of rows) {
@@ -85,8 +97,7 @@ export class SupabaseDeliveryImpactRepository {
       seen.add(row.release_id);
       releasesByImpact.set(row.impact_id, seen);
     }
-    return unique.filter(id => id.startsWith('shared-') ||
-      (releasesByImpact.get(id)?.size ?? 0) > 1);
+    return releasesByImpact;
   }
 
   async load(releaseId: string): Promise<ImpactRegister> {

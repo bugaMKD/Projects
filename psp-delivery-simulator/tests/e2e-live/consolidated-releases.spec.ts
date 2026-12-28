@@ -460,6 +460,7 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
   });
 
   test('E04 - user creates a shared impact and combined CF applies it once per owning release', async ({ page }) => {
+    test.setTimeout(240_000);
     const a = ownName('E04 A'), b = ownName('E04 B');
     await createSource(page,a,100);
     await createSource(page,b,100);
@@ -515,6 +516,26 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
     await expectOutlook(page,200,0,0,10,12);
     await showTable(page);
     await expectTableRow(page,'S4',['200','—','80','40']);
+
+    // Toggle directly in the overview, without switching tabs or losing Table View.
+    const quick = overview(page).getByRole('complementary',{name:'Consolidated forecast impacts'});
+    const quickInclude = quick.getByRole('checkbox',{name:'Include Shared supplier delay in consolidated forecast',exact:true});
+    await expect(quickInclude).toHaveCount(1);
+    await expect(quickInclude).toBeChecked();
+    await quickInclude.click();
+    await expect(quickInclude).not.toBeChecked(cloudWait);
+    await expectOutlook(page,200,0,0,10,10);
+    await expectTableRow(page,'S4',['200','—','80','80']);
+    await quickInclude.click();
+    await expect(quickInclude).toBeChecked(cloudWait);
+    await expectOutlook(page,200,0,0,10,12);
+    await expectTableRow(page,'S4',['200','—','80','40']);
+    await overview(page).getByRole('button',{name:'Hide impacts (1)',exact:true}).click();
+    await expect(quick).toHaveCount(0);
+    await overview(page).getByRole('button',{name:'Show impacts (1)',exact:true}).click();
+    await expect(quickInclude).toBeChecked();
+    await openImpacts(page);
+    await expectSharedRows(page,'Shared supplier delay',[a,b],'50% affected');
 
   });
 

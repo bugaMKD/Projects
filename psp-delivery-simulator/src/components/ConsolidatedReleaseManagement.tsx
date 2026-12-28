@@ -105,7 +105,7 @@ export function ConsolidatedReleaseManagement({ client, releases, workspaceOpen,
     return <section aria-label="Consolidated Release Page" style={{display:'grid',gap:16}}>
       <div style={{display:'flex',gap:12,justifyContent:'space-between',alignItems:'center',flexWrap:'wrap'}}>
         <div><small style={{color:'#617188'}}>Consolidated Release</small><h1 style={{margin:'4px 0'}}>{title}</h1>
-          <p style={{margin:0,color:'#617188',fontSize:13}}>{isCreating ? 'Choose participating releases to create a combined view.' : `${active?.sourceReleaseIds.length ?? 0} individual releases · Read-only delivery outlook`}</p>
+          <p style={{margin:0,color:'#617188',fontSize:13}}>{isCreating ? 'Choose participating releases to create a combined view.' : `${active?.sourceReleaseIds.length ?? 0} individual releases · Delivery outlook`}</p>
         </div>
         <button type="button" disabled={busy} onClick={back} style={button}>Back to Release Management</button>
       </div>
@@ -120,7 +120,7 @@ export function ConsolidatedReleaseManagement({ client, releases, workspaceOpen,
       {loading && <p role="status">Loading consolidated release…</p>}
       {error && <p role="alert" style={{color:'#b42318'}}>{error}</p>}
       {!isCreating && !active && !loading && <div role="alert" style={card}>This consolidated release is no longer available. Return to Release Management.</div>}
-      {tab === 'overview' && active && <ConsolidatedReleaseWorkspace key={`${active.id}:${active.revision}`} client={client} consolidated={active} onClose={back} embedded />}
+      {tab === 'overview' && active && <ConsolidatedReleaseWorkspace key={`${active.id}:${active.revision}`} client={client} consolidated={active} onClose={back} embedded onSavingChange={setBusy} />}
       {tab === 'impacts' && active && <ConsolidatedDeliveryImpacts key={`${active.id}:${active.revision}`} client={client} consolidated={active} onSavingChange={setBusy} />}
       {tab === 'configuration' && (isCreating || active) && <section aria-label="Consolidated Release Configuration" style={{...card,display:'grid',gap:14}}>
         <div><h2 style={{margin:'0 0 4px'}}>{isCreating ? 'Create Consolidated Release' : 'Edit Consolidated Release'}</h2>
