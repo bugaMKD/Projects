@@ -512,7 +512,7 @@ test.describe('E2E 4.0 - delivery impact management (DEV)', () => {
     await scope.fill('150');
     await scope.press('Tab');
     await expect(addButton(page)).toBeDisabled(); // independent impact save must use saved plan
-    const saveCurrent=page.getByRole('button',{name:'Save Changes',exact:true});
+    const saveCurrent=page.getByRole('region',{name:'Capacity impact summary',exact:true}).getByRole('button',{name:'Save Changes',exact:true});
     await saveCurrent.click();
     await expect(page.getByText('All current plan changes saved',{exact:true})).toBeVisible(cloudWait);
     await addImpact(page,{title:'Current scope dependency',category:'dependency',mechanism:'blockedScope',start:0,end:4,value:120});

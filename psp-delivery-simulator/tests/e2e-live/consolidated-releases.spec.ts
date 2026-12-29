@@ -183,7 +183,10 @@ async function applyPreview(page: Page, n: number) {
 }
 
 async function savePreview(page: Page) {
-  await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
+  const preview = page.getByRole('status').filter({ has: previewNotice(page) });
+  const save = preview.getByRole('button', { name: 'Save Changes', exact: true });
+  await expect(save).toBeEnabled(cloudWait);
+  await save.click();
   await expect(previewNotice(page)).toBeHidden(cloudWait);
   await expect(managementButton(page)).toBeEnabled(cloudWait);
   await expect(nextPoints(page)).toBeEnabled(cloudWait);
@@ -629,7 +632,7 @@ test.describe('E2E 5.0 - consolidated releases (DEV)', () => {
       .getByText('Release Configuration',{exact:true}).click();
     await currentScope.fill('140');
     await currentScope.press('Tab');
-    await page.getByRole('button',{name:'Save Changes',exact:true}).click();
+    await page.getByRole('region',{name:'Capacity impact summary',exact:true}).getByRole('button',{name:'Save Changes',exact:true}).click();
     await expect(page.getByText('All current plan changes saved',{exact:true})).toBeVisible(cloudWait);
     await management(page);
     await openConsolidated(page,joint);

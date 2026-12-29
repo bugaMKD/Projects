@@ -211,7 +211,10 @@ async function applyPreview(page: Page, n: number) {
 }
 
 async function savePreview(page: Page) {
-  await page.getByRole('button', { name: 'Save Changes', exact: true }).click();
+  const preview = page.getByRole('status').filter({ has: previewNotice(page) });
+  const save = preview.getByRole('button', { name: 'Save Changes', exact: true });
+  await expect(save).toBeEnabled(cloudWait);
+  await save.click();
   await expect(previewNotice(page)).toBeHidden(cloudWait);
   await expect(managementButton(page)).toBeEnabled(cloudWait);
   await expect(nextPoints(page)).toBeEnabled(cloudWait);
