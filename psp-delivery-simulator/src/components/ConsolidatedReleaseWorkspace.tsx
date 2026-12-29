@@ -195,9 +195,9 @@ export function ConsolidatedReleaseWorkspace({ client, consolidated, onClose, em
             <ReferenceLine x={dataset.completedSprints === 0 ? 'Start' : `S${dataset.completedSprints}`} stroke="#acb9cc" strokeDasharray="3 4" label={{value:'Now',position:'top',fontSize:12}}/>
             <Line name={scopeChanged ? 'BL scope' : 'Scope'} dataKey="scope" stroke="#dc2626" strokeDasharray={scopeChanged ? '2 5' : undefined} strokeLinecap="round" strokeWidth={2} dot={false} isAnimationActive={false}/>
             {scopeChanged && <Line name="Current scope" dataKey="currentScope" stroke="#dc2626" strokeWidth={2} dot={false} isAnimationActive={false}/>}
-            <Line name="BL Realistic" dataKey="realistic" stroke="#3778e6" strokeDasharray={displayCF ? '2 5' : undefined} strokeLinecap="round" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>
-            {showBLScenarios && <Line name="BL Optimistic" dataKey="optimistic" stroke="#19986f" strokeDasharray={displayCF ? '2 5' : undefined} strokeLinecap="round" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
-            {showBLScenarios && <Line name="BL Pessimistic" dataKey="pessimistic" stroke="#d79b34" strokeDasharray={displayCF ? '2 5' : undefined} strokeLinecap="round" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
+            <Line name="BL Realistic" dataKey="realistic" stroke="#3778e6" strokeDasharray="2 5" strokeLinecap="round" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>
+            {showBLScenarios && <Line name="BL Optimistic" dataKey="optimistic" stroke="#19986f" strokeDasharray="2 5" strokeLinecap="round" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
+            {showBLScenarios && <Line name="BL Pessimistic" dataKey="pessimistic" stroke="#d79b34" strokeDasharray="2 5" strokeLinecap="round" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false}/>}
             <Line name="Actual delivered" dataKey="actual" stroke="#15213b" strokeWidth={3} dot={{r:2}} connectNulls={false} isAnimationActive={false}/>
             {displayCF && <Line name="CF Realistic" dataKey="currentRealistic" stroke="#3778e6" strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false}/>}
             {displayCF && showCFScenarios && <Line name="CF Optimistic" dataKey="currentOptimistic" stroke="#19986f" strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/>}

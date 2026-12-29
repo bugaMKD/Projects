@@ -32,7 +32,7 @@ test('established BL and CF have independent scenario toggles with matched table
     assert.ok(ui.includes(`displayCF && showCFScenarios && <Line name="CF ${scenario}"`));
     assert.ok(ui.includes(`['current${scenario}','CF ${scenario}']`));
   }
-  assert.match(ui, /strokeDasharray=\{displayCF \? '2 5' : undefined\}/);
+  assert.match(ui, /<Line name="BL Realistic"[^\n]*strokeDasharray="2 5"/);
   assert.match(ui, /CF realistic completion/);
   assert.match(ui, /Current Forecast unavailable/);
 });

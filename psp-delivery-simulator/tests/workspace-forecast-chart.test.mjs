@@ -28,3 +28,23 @@ test('established CF is the only forward forecast and missing cloud impacts cann
   assert.match(s,/planningLocked=\{saving \|\| \(!!established && dirty\)\}/);
   assert.match(panel,/const locked = planningLocked \|\| busy/);
 });
+
+test('BL keeps the same dotted style from draft through establishment; CF and actuals stay solid in both charts', () => {
+  for (const path of ['../src/ReleaseWorkspace.tsx', '../src/components/ConsolidatedReleaseWorkspace.tsx']) {
+    const chart=readFileSync(new URL(path,import.meta.url),'utf8');
+    for (const [scenario, colour] of [['Optimistic','#19986f'],['Realistic','#3778e6'],['Pessimistic','#d79b34']]) {
+      const bl=chart.split('\n').find(line=>line.includes('<Line name="BL '+scenario+'"'));
+      const cf=chart.split('\n').find(line=>line.includes('<Line name="CF '+scenario+'"'));
+      assert.ok(bl && cf, path+' '+scenario);
+      assert.match(bl,/strokeDasharray="2 5"/);
+      assert.match(bl,/strokeLinecap="round"/);
+      assert.ok(bl.includes('stroke="'+colour+'"'));
+      assert.ok(cf.includes('stroke="'+colour+'"'));
+      assert.doesNotMatch(cf,/strokeDasharray/);
+    }
+    const actual=chart.split('\n').find(line=>line.includes('<Line name="Actual delivered"'));
+    assert.ok(actual);
+    assert.doesNotMatch(actual,/strokeDasharray/);
+    assert.match(actual,/stroke="#15213b"/);
+  }
+});
