@@ -8,12 +8,12 @@ const line = name => {
   return result;
 };
 
-test('BL and CF share scenario colours; established BL is dotted and CF solid', () => {
+test('BL and CF share scenario colours; BL is always dotted and CF solid', () => {
   for(const [scenario,colour] of [['Optimistic','#19986f'],['Realistic','#3778e6'],['Pessimistic','#d79b34']]) {
     const baseline=line('BL '+scenario), current=line('CF '+scenario);
     assert.ok(baseline.includes('stroke="'+colour+'"'));
     assert.ok(current.includes('stroke="'+colour+'"'));
-    assert.ok(baseline.includes("strokeDasharray={established ? '2 5' : undefined}"));
+    assert.ok(baseline.includes('strokeDasharray="2 5"'));
     assert.ok(baseline.includes('strokeLinecap="round"'));
     assert.doesNotMatch(current,/strokeDasharray/);
     const completion=source.split('\n').find(l=>l.includes("label:'CF "+scenario+"'"));
